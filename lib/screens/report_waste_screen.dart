@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../models/report_waste_models.dart';
+import '../services/location_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/report_waste/location_capture_card.dart';
 import '../widgets/report_waste/photo_evidence_card.dart';
@@ -19,11 +20,13 @@ class ReportWasteScreen extends StatefulWidget {
     this.onPickPhoto,
     this.onFetchCoordinates,
     this.onSubmitDraft,
+    this.locationService = const GeolocatorLocationService(),
   });
 
   final ReportPhotoAttachment? Function(PhotoSource source)? onPickPhoto;
   final GpsCoordinates? Function()? onFetchCoordinates;
   final ValueChanged<WasteReportDraft>? onSubmitDraft;
+  final LocationService locationService;
 
   @override
   State<ReportWasteScreen> createState() => _ReportWasteScreenState();
@@ -35,6 +38,9 @@ class _ReportWasteScreenState extends State<ReportWasteScreen> {
   WasteCategory _selectedCategory = WasteCategory.plastic;
   ReportPhotoAttachment? _attachedPhoto;
   GpsCoordinates? _coordinates;
+  bool _isFetchingLocation = false;
+  LocationStatus? _locationStatus;
+  String? _locationErrorMessage;
 
   @override
   void dispose() {
@@ -71,24 +77,92 @@ class _ReportWasteScreenState extends State<ReportWasteScreen> {
     });
   }
 
-  void _handleCaptureLocation() {
-    final provided = widget.onFetchCoordinates?.call();
-    const fallback = GpsCoordinates(
-      latitude: 12.971599,
-      longitude: 77.594566,
-      areaLabel: 'Greenwood District • Accuracy ~5m',
-      accuracyMeters: 5,
-    );
+  Future<void> _handleCaptureLocation() async {
+    if (_isFetchingLocation) return;
+
+    final overridden = widget.onFetchCoordinates?.call();
+    if (overridden != null) {
+      setState(() {
+        _coordinates = overridden;
+        _locationStatus = LocationStatus.success;
+        _locationErrorMessage = null;
+      });
+      return;
+    }
 
     setState(() {
-      _coordinates = provided ?? fallback;
+      _isFetchingLocation = true;
+      _locationErrorMessage = null;
     });
+
+    final result = await widget.locationService.fetchCurrentLocation();
+    if (!mounted) return;
+
+    if (result.isSuccess) {
+      setState(() {
+        _isFetchingLocation = false;
+        _coordinates = result.coordinates;
+        _locationStatus = result.status;
+        _locationErrorMessage = null;
+      });
+      return;
+    }
+
+    final message =
+        result.message ?? 'Unable to fetch GPS location. Please try again.';
+    setState(() {
+      _isFetchingLocation = false;
+      _locationStatus = result.status;
+      _locationErrorMessage = message;
+    });
+
+    _showMessage(
+      message,
+      actionLabel: _settingsLabelForStatus(result.status),
+      onAction: _openSettingsForStatus(result.status),
+    );
   }
 
-  void _showMessage(String message) {
+  String _settingsLabelForStatus(LocationStatus? status) {
+    if (status == LocationStatus.serviceDisabled) {
+      return 'Location Settings';
+    }
+    return 'App Settings';
+  }
+
+  VoidCallback? _openSettingsForStatus(LocationStatus? status) {
+    if (status == LocationStatus.permissionDeniedForever) {
+      return () {
+        widget.locationService.openAppSettings();
+      };
+    }
+    if (status == LocationStatus.serviceDisabled) {
+      return () {
+        widget.locationService.openLocationSettings();
+      };
+    }
+    return null;
+  }
+
+  void _showMessage(
+    String message, {
+    String? actionLabel,
+    VoidCallback? onAction,
+  }) {
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text(message)));
+      ..showSnackBar(
+        SnackBar(
+          content: Text(message),
+          action: actionLabel != null && onAction != null
+              ? SnackBarAction(
+                  label: actionLabel,
+                  textColor: AppColors.mintSurface,
+                  onPressed: onAction,
+                )
+              : null,
+        ),
+      );
   }
 
   void _handleSubmitReport() {
@@ -350,6 +424,14 @@ class _ReportWasteScreenState extends State<ReportWasteScreen> {
                                   const SizedBox(height: 16),
                                   LocationCaptureCard(
                                     coordinates: _coordinates,
+                                    isLoading: _isFetchingLocation,
+                                    errorMessage: _locationErrorMessage,
+                                    isPermanentlyDenied: _locationStatus ==
+                                        LocationStatus.permissionDeniedForever,
+                                    onOpenSettings:
+                                        _openSettingsForStatus(_locationStatus),
+                                    settingsActionLabel:
+                                        _settingsLabelForStatus(_locationStatus),
                                     onCaptureLocation: _handleCaptureLocation,
                                   ),
                                 ],
@@ -406,6 +488,14 @@ class _ReportWasteScreenState extends State<ReportWasteScreen> {
                             const SizedBox(height: 16),
                             LocationCaptureCard(
                               coordinates: _coordinates,
+                              isLoading: _isFetchingLocation,
+                              errorMessage: _locationErrorMessage,
+                              isPermanentlyDenied: _locationStatus ==
+                                  LocationStatus.permissionDeniedForever,
+                              onOpenSettings:
+                                  _openSettingsForStatus(_locationStatus),
+                              settingsActionLabel:
+                                  _settingsLabelForStatus(_locationStatus),
                               onCaptureLocation: _handleCaptureLocation,
                             ),
                             const SizedBox(height: 16),

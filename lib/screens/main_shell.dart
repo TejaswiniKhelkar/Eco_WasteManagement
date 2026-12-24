@@ -1,11 +1,26 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_map/flutter_map.dart';
 
+import '../models/waste_report.dart';
+import '../services/location_service.dart';
+import '../services/waste_report_service.dart';
 import '../theme/app_theme.dart';
 import 'home_screen.dart';
+import 'map_screen.dart';
+import 'reports_screen.dart';
 
 /// Top-level navigation shell hosting the Material 3 bottom NavigationBar.
 class MainShell extends StatefulWidget {
-  const MainShell({super.key});
+  const MainShell({
+    super.key,
+    this.locationService = const GeolocatorLocationService(),
+    this.reportService = const SampleWasteReportService(),
+    this.mapTileProvider,
+  });
+
+  final LocationService locationService;
+  final WasteReportService reportService;
+  final TileProvider? mapTileProvider;
 
   @override
   State<MainShell> createState() => _MainShellState();
@@ -13,6 +28,7 @@ class MainShell extends StatefulWidget {
 
 class _MainShellState extends State<MainShell> {
   int _selectedIndex = 0;
+  WasteReport? _focusedMapReport;
 
   void _onDestinationSelected(int index) {
     setState(() {
@@ -20,19 +36,27 @@ class _MainShellState extends State<MainShell> {
     });
   }
 
+  void _openReportOnMap(WasteReport report) {
+    setState(() {
+      _focusedMapReport = report;
+      _selectedIndex = 1;
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     final screens = <Widget>[
       HomeScreen(onNavigateToTab: _onDestinationSelected),
-      const _PlaceholderTabScreen(
-        icon: Icons.map_rounded,
-        title: 'Waste Map',
-        subtitle: 'Interactive hotspot and smart bin map coming next.',
+      MapScreen(
+        isActive: _selectedIndex == 1,
+        locationService: widget.locationService,
+        reportService: widget.reportService,
+        tileProvider: widget.mapTileProvider,
+        focusedReport: _focusedMapReport,
       ),
-      const _PlaceholderTabScreen(
-        icon: Icons.assignment_rounded,
-        title: 'Reports',
-        subtitle: 'Track submitted waste reports and resolution status here.',
+      ReportsScreen(
+        reportService: widget.reportService,
+        onViewReportOnMap: _openReportOnMap,
       ),
       const _PlaceholderTabScreen(
         icon: Icons.person_rounded,
