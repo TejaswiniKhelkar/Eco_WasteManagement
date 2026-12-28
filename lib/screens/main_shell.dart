@@ -1,25 +1,30 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../config/supabase_config.dart';
 import '../models/waste_report.dart';
 import '../services/location_service.dart';
+import '../services/supabase_waste_report_service.dart';
 import '../services/waste_report_service.dart';
 import '../theme/app_theme.dart';
+import '../widgets/design_system/design_system.dart';
 import 'home_screen.dart';
 import 'map_screen.dart';
 import 'reports_screen.dart';
 
-/// Top-level navigation shell hosting the Material 3 bottom NavigationBar.
+/// Top-level navigation shell hosting lazy-mounted tabs and a smooth
+/// glass-inspired bottom navigation dock.
 class MainShell extends StatefulWidget {
   const MainShell({
     super.key,
     this.locationService = const GeolocatorLocationService(),
-    this.reportService = const SampleWasteReportService(),
+    this.reportService,
     this.mapTileProvider,
   });
 
   final LocationService locationService;
-  final WasteReportService reportService;
+  final WasteReportService? reportService;
   final TileProvider? mapTileProvider;
 
   @override
@@ -27,11 +32,23 @@ class MainShell extends StatefulWidget {
 }
 
 class _MainShellState extends State<MainShell> {
+  late final WasteReportService _reportService;
+  final Set<int> _mountedTabs = <int>{0};
   int _selectedIndex = 0;
   WasteReport? _focusedMapReport;
 
+  @override
+  void initState() {
+    super.initState();
+    _reportService = widget.reportService ??
+        (SupabaseConfig.isConfigured
+            ? SupabaseWasteReportService(client: Supabase.instance.client)
+            : SampleWasteReportService());
+  }
+
   void _onDestinationSelected(int index) {
     setState(() {
+      _mountedTabs.add(index);
       _selectedIndex = index;
     });
   }
@@ -39,6 +56,7 @@ class _MainShellState extends State<MainShell> {
   void _openReportOnMap(WasteReport report) {
     setState(() {
       _focusedMapReport = report;
+      _mountedTabs.add(1);
       _selectedIndex = 1;
     });
   }
@@ -46,23 +64,49 @@ class _MainShellState extends State<MainShell> {
   @override
   Widget build(BuildContext context) {
     final screens = <Widget>[
-      HomeScreen(onNavigateToTab: _onDestinationSelected),
-      MapScreen(
-        isActive: _selectedIndex == 1,
-        locationService: widget.locationService,
-        reportService: widget.reportService,
-        tileProvider: widget.mapTileProvider,
-        focusedReport: _focusedMapReport,
+      TickerMode(
+        enabled: _selectedIndex == 0,
+        child: HomeScreen(
+          onNavigateToTab: _onDestinationSelected,
+          reportService: _reportService,
+          locationService: widget.locationService,
+        ),
       ),
-      ReportsScreen(
-        reportService: widget.reportService,
-        onViewReportOnMap: _openReportOnMap,
-      ),
-      const _PlaceholderTabScreen(
-        icon: Icons.person_rounded,
-        title: 'Profile',
-        subtitle: 'Manage your eco points, badges, and district preferences.',
-      ),
+      if (_mountedTabs.contains(1))
+        TickerMode(
+          enabled: _selectedIndex == 1,
+          child: MapScreen(
+            isActive: _selectedIndex == 1,
+            locationService: widget.locationService,
+            reportService: _reportService,
+            tileProvider: widget.mapTileProvider,
+            focusedReport: _focusedMapReport,
+          ),
+        )
+      else
+        const SizedBox.shrink(),
+      if (_mountedTabs.contains(2))
+        TickerMode(
+          enabled: _selectedIndex == 2,
+          child: ReportsScreen(
+            reportService: _reportService,
+            onViewReportOnMap: _openReportOnMap,
+          ),
+        )
+      else
+        const SizedBox.shrink(),
+      if (_mountedTabs.contains(3))
+        TickerMode(
+          enabled: _selectedIndex == 3,
+          child: const _PlaceholderTabScreen(
+            icon: Icons.person_rounded,
+            title: 'Profile',
+            subtitle:
+                'Manage your eco points, badges, and district preferences.',
+          ),
+        )
+      else
+        const SizedBox.shrink(),
     ];
 
     return Scaffold(
@@ -70,41 +114,189 @@ class _MainShellState extends State<MainShell> {
         index: _selectedIndex,
         children: screens,
       ),
-      bottomNavigationBar: Container(
-        decoration: const BoxDecoration(
-          border: Border(
-            top: BorderSide(color: AppColors.subtleDivider),
-          ),
+      bottomNavigationBar: _EcoBottomNavBar(
+        selectedIndex: _selectedIndex,
+        onDestinationSelected: _onDestinationSelected,
+      ),
+    );
+  }
+}
+
+class _EcoBottomNavBar extends StatelessWidget {
+  const _EcoBottomNavBar({
+    required this.selectedIndex,
+    required this.onDestinationSelected,
+  });
+
+  final int selectedIndex;
+  final ValueChanged<int> onDestinationSelected;
+
+  static const _items = <_NavItem>[
+    _NavItem(
+      label: 'Home',
+      icon: Icons.home_outlined,
+      selectedIcon: Icons.home_rounded,
+    ),
+    _NavItem(
+      label: 'Map',
+      icon: Icons.map_outlined,
+      selectedIcon: Icons.map_rounded,
+    ),
+    _NavItem(
+      label: 'Reports',
+      icon: Icons.assignment_outlined,
+      selectedIcon: Icons.assignment_rounded,
+    ),
+    _NavItem(
+      label: 'Profile',
+      icon: Icons.person_outline_rounded,
+      selectedIcon: Icons.person_rounded,
+    ),
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    final bottomInset = MediaQuery.paddingOf(context).bottom;
+
+    return Container(
+      decoration: BoxDecoration(
+        color: AppColors.glassWhite,
+        border: const Border(
+          top: BorderSide(color: AppColors.softMintBorder),
         ),
-        child: NavigationBar(
-          selectedIndex: _selectedIndex,
-          onDestinationSelected: _onDestinationSelected,
-          destinations: const [
-            NavigationDestination(
-              icon: Icon(Icons.home_outlined),
-              selectedIcon: Icon(Icons.home_rounded),
-              label: 'Home',
-            ),
-            NavigationDestination(
-              icon: Icon(Icons.map_outlined),
-              selectedIcon: Icon(Icons.map_rounded),
-              label: 'Map',
-            ),
-            NavigationDestination(
-              icon: Icon(Icons.assignment_outlined),
-              selectedIcon: Icon(Icons.assignment_rounded),
-              label: 'Reports',
-            ),
-            NavigationDestination(
-              icon: Icon(Icons.person_outline_rounded),
-              selectedIcon: Icon(Icons.person_rounded),
-              label: 'Profile',
-            ),
-          ],
+        boxShadow: AppShadows.glassDock,
+      ),
+      padding: EdgeInsets.fromLTRB(12, 8, 12, bottomInset > 0 ? bottomInset : 10),
+      child: Center(
+        heightFactor: 1.0,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 640),
+          child: Row(
+            children: List.generate(_items.length, (index) {
+              final item = _items[index];
+              final isSelected = index == selectedIndex;
+
+              return Expanded(
+                child: _NavDestinationTile(
+                  item: item,
+                  isSelected: isSelected,
+                  onTap: () => onDestinationSelected(index),
+                ),
+              );
+            }),
+          ),
         ),
       ),
     );
   }
+}
+
+class _NavDestinationTile extends StatelessWidget {
+  const _NavDestinationTile({
+    required this.item,
+    required this.isSelected,
+    required this.onTap,
+  });
+
+  final _NavItem item;
+  final bool isSelected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final disableAnimations = MediaQuery.disableAnimationsOf(context);
+    final duration = disableAnimations ? Duration.zero : AppMotion.fast;
+
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(AppRadii.lg),
+        splashColor: AppColors.vibrantEmerald.withValues(alpha: 0.08),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 4),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              AnimatedContainer(
+                duration: duration,
+                curve: AppMotion.standardCurve,
+                padding: EdgeInsets.symmetric(
+                  horizontal: isSelected ? 18 : 12,
+                  vertical: 6,
+                ),
+                decoration: BoxDecoration(
+                  gradient: isSelected
+                      ? const LinearGradient(
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
+                          colors: [
+                            AppColors.mintSurface,
+                            AppColors.softMint,
+                          ],
+                        )
+                      : null,
+                  borderRadius: BorderRadius.circular(AppRadii.pill),
+                  border: isSelected
+                      ? Border.all(color: AppColors.softMintBorder)
+                      : null,
+                  boxShadow: isSelected
+                      ? [
+                          BoxShadow(
+                            color:
+                                AppColors.primaryGreen.withValues(alpha: 0.14),
+                            blurRadius: 10,
+                            offset: const Offset(0, 3),
+                          ),
+                        ]
+                      : null,
+                ),
+                child: AnimatedScale(
+                  scale: isSelected ? 1.08 : 1.0,
+                  duration: duration,
+                  curve: AppMotion.standardCurve,
+                  child: Icon(
+                    isSelected ? item.selectedIcon : item.icon,
+                    size: 22,
+                    color: isSelected
+                        ? AppColors.primaryGreen
+                        : AppColors.textMuted,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 4),
+              AnimatedDefaultTextStyle(
+                duration: duration,
+                style: TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
+                  color:
+                      isSelected ? AppColors.deepForest : AppColors.textMuted,
+                ),
+                child: Text(
+                  item.label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _NavItem {
+  const _NavItem({
+    required this.label,
+    required this.icon,
+    required this.selectedIcon,
+  });
+
+  final String label;
+  final IconData icon;
+  final IconData selectedIcon;
 }
 
 class _PlaceholderTabScreen extends StatelessWidget {
@@ -128,14 +320,9 @@ class _PlaceholderTabScreen extends StatelessWidget {
           padding: const EdgeInsets.all(28),
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 360),
-            child: Container(
+            child: EcoLayeredCard(
+              borderRadius: AppRadii.xl,
               padding: const EdgeInsets.all(24),
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(24),
-                border: Border.all(color: AppColors.subtleDivider),
-                boxShadow: AppColors.cardShadow,
-              ),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
@@ -145,6 +332,7 @@ class _PlaceholderTabScreen extends StatelessWidget {
                     decoration: BoxDecoration(
                       color: AppColors.mintSurface,
                       borderRadius: BorderRadius.circular(18),
+                      border: Border.all(color: AppColors.softMintBorder),
                     ),
                     child: Icon(
                       icon,

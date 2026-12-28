@@ -4,8 +4,9 @@ import '../../models/waste_report.dart';
 import '../../theme/app_theme.dart';
 import '../../utils/report_formatters.dart';
 import 'waste_report_badges.dart';
+import 'waste_report_image.dart';
 
-/// Summary card for a waste report item in list/grid views.
+/// Summary card for a waste report item in report history lists/grids.
 class WasteReportListCard extends StatelessWidget {
   const WasteReportListCard({
     super.key,
@@ -37,6 +38,49 @@ class WasteReportListCard extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
+                if (report.hasImage)
+                  WasteReportImage(
+                    imagePath: report.imagePath ?? 'captured_photo.jpg',
+                    imageBytes: report.imageBytes,
+                    category: report.category,
+                    height: 88,
+                  )
+                else
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 14,
+                    ),
+                    decoration: BoxDecoration(
+                      color: AppColors.scaffoldBackground,
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: AppColors.subtleDivider),
+                    ),
+                    child: const Row(
+                      children: [
+                        Icon(
+                          Icons.image_not_supported_outlined,
+                          size: 18,
+                          color: AppColors.textMuted,
+                        ),
+                        SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            'No photo attached',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w500,
+                              color: AppColors.textMuted,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                const SizedBox(height: 12),
                 SizedBox(
                   width: double.infinity,
                   child: Wrap(
@@ -62,12 +106,23 @@ class WasteReportListCard extends StatelessWidget {
                       ),
                     ),
                     const SizedBox(width: 8),
-                    Text(
-                      report.id,
-                      style: const TextStyle(
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w600,
-                        color: AppColors.textMuted,
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 3,
+                      ),
+                      decoration: BoxDecoration(
+                        color: AppColors.scaffoldBackground,
+                        borderRadius: BorderRadius.circular(999),
+                        border: Border.all(color: AppColors.subtleDivider),
+                      ),
+                      child: Text(
+                        report.id,
+                        style: const TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                          color: AppColors.textSecondary,
+                        ),
                       ),
                     ),
                   ],
@@ -81,42 +136,69 @@ class WasteReportListCard extends StatelessWidget {
                 ),
                 const SizedBox(height: 12),
                 Container(
+                  width: double.infinity,
                   padding: const EdgeInsets.symmetric(
                     horizontal: 10,
-                    vertical: 8,
+                    vertical: 9,
                   ),
                   decoration: BoxDecoration(
                     color: AppColors.scaffoldBackground,
                     borderRadius: BorderRadius.circular(12),
                   ),
-                  child: Row(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const Icon(
-                        Icons.schedule_rounded,
-                        size: 14,
-                        color: AppColors.primaryGreen,
-                      ),
-                      const SizedBox(width: 6),
-                      Expanded(
-                        child: Text(
-                          ReportFormatters.formatDateTime(report.reportedAt),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            fontSize: 11.5,
-                            fontWeight: FontWeight.w600,
-                            color: AppColors.textSecondary,
+                      Row(
+                        children: [
+                          const Icon(
+                            Icons.location_on_outlined,
+                            size: 14,
+                            color: AppColors.primaryGreen,
                           ),
-                        ),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: Text(
+                              ReportFormatters.formatCoordinates(
+                                report.latitude,
+                                report.longitude,
+                              ),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w600,
+                                fontFeatures: [FontFeature.tabularFigures()],
+                                color: AppColors.textSecondary,
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
-                      if (report.hasImage) ...[
-                        const SizedBox(width: 8),
-                        const Icon(
-                          Icons.image_outlined,
-                          size: 15,
-                          color: AppColors.primaryGreen,
-                        ),
-                      ],
+                      const SizedBox(height: 4),
+                      Row(
+                        children: [
+                          const Icon(
+                            Icons.schedule_rounded,
+                            size: 14,
+                            color: AppColors.primaryGreen,
+                          ),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: Text(
+                              ReportFormatters.formatDateTime(
+                                report.reportedAt,
+                              ),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w600,
+                                color: AppColors.textSecondary,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
                     ],
                   ),
                 ),

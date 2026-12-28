@@ -1,21 +1,25 @@
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
 
 import '../../models/report_waste_models.dart';
 import '../../theme/app_theme.dart';
 import '../../utils/waste_report_styles.dart';
 
-/// Displays a report's attached image from URL, asset, or sample/local path
-/// with graceful offline and fallback handling.
+/// Displays a report's attached image from in-memory bytes, URL, asset, or
+/// sample/local path with graceful offline and fallback handling.
 class WasteReportImage extends StatelessWidget {
   const WasteReportImage({
     super.key,
     required this.imagePath,
     required this.category,
+    this.imageBytes,
     this.height = 144,
   });
 
   final String imagePath;
   final WasteCategory category;
+  final Uint8List? imageBytes;
   final double height;
 
   bool get _isNetworkUrl {
@@ -33,31 +37,43 @@ class WasteReportImage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final hasBytes = imageBytes != null && imageBytes!.isNotEmpty;
+
     return ClipRRect(
       borderRadius: BorderRadius.circular(16),
       child: SizedBox(
         width: double.infinity,
         height: height,
-        child: _isNetworkUrl
-            ? Image.network(
-                imagePath,
+        child: hasBytes
+            ? Image.memory(
+                imageBytes!,
                 fit: BoxFit.cover,
-                loadingBuilder: (context, child, loadingProgress) {
-                  if (loadingProgress == null) return child;
-                  return _ImagePlaceholder(
-                    category: category,
-                    title: 'Loading photo...',
-                    subtitle: _displayFileName,
-                    showSpinner: true,
-                  );
-                },
                 errorBuilder: (context, _, _) => _ImagePlaceholder(
                   category: category,
                   title: 'Attached Evidence Photo',
                   subtitle: _displayFileName,
                 ),
               )
-            : _isAssetPath
+            : _isNetworkUrl
+                ? Image.network(
+                    imagePath,
+                    fit: BoxFit.cover,
+                    loadingBuilder: (context, child, loadingProgress) {
+                      if (loadingProgress == null) return child;
+                      return _ImagePlaceholder(
+                        category: category,
+                        title: 'Loading photo...',
+                        subtitle: _displayFileName,
+                        showSpinner: true,
+                      );
+                    },
+                    errorBuilder: (context, _, _) => _ImagePlaceholder(
+                      category: category,
+                      title: 'Attached Evidence Photo',
+                      subtitle: _displayFileName,
+                    ),
+                  )
+                : _isAssetPath
                 ? Image.asset(
                     imagePath,
                     fit: BoxFit.cover,

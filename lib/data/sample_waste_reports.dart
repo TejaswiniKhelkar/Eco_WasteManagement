@@ -15,7 +15,7 @@ abstract final class SampleWasteReports {
       latitude: 12.973850,
       longitude: 77.596120,
       reportedAt: DateTime(2026, 12, 24, 9, 45),
-      status: WasteReportStatus.pending,
+      status: WasteReportStatus.submitted,
       locationLabel: 'Oakwood Park North Gate',
     ),
     WasteReport(
@@ -39,7 +39,7 @@ abstract final class SampleWasteReports {
       latitude: 12.974610,
       longitude: 77.591280,
       reportedAt: DateTime(2026, 12, 23, 17, 10),
-      status: WasteReportStatus.pending,
+      status: WasteReportStatus.underReview,
       locationLabel: 'Greenwood Metro Plaza',
     ),
     WasteReport(

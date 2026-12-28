@@ -33,6 +33,13 @@ abstract final class ReportFormatters {
     return '$day $month $year • $hour12:$minute $period';
   }
 
+  static String formatShortDate(DateTime dateTime) {
+    final local = dateTime.toLocal();
+    final day = local.day.toString().padLeft(2, '0');
+    final month = _months[local.month - 1];
+    return '$day $month';
+  }
+
   static String formatCoordinates(double latitude, double longitude) {
     return '${latitude.toStringAsFixed(6)}, ${longitude.toStringAsFixed(6)}';
   }

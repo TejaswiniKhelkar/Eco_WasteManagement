@@ -14,12 +14,14 @@ class WasteReportDetailsCard extends StatelessWidget {
     required this.report,
     this.onClose,
     this.onCenterMap,
+    this.onViewFullDetails,
     this.compact = false,
   });
 
   final WasteReport report;
   final VoidCallback? onClose;
   final VoidCallback? onCenterMap;
+  final VoidCallback? onViewFullDetails;
   final bool compact;
 
   @override
@@ -106,7 +108,8 @@ class WasteReportDetailsCard extends StatelessWidget {
           if (report.hasImage) ...[
             const SizedBox(height: 12),
             WasteReportImage(
-              imagePath: report.imagePath!,
+              imagePath: report.imagePath ?? 'captured_photo.jpg',
+              imageBytes: report.imageBytes,
               category: report.category,
               height: compact ? 92 : 140,
             ),
@@ -140,12 +143,12 @@ class WasteReportDetailsCard extends StatelessWidget {
               ],
             ),
           ),
-          if (onCenterMap != null) ...[
+          if (onCenterMap != null || onViewFullDetails != null) ...[
             const SizedBox(height: 12),
             SizedBox(
               width: double.infinity,
               child: OutlinedButton.icon(
-                onPressed: onCenterMap,
+                onPressed: onCenterMap ?? onViewFullDetails,
                 style: OutlinedButton.styleFrom(
                   foregroundColor: AppColors.deepForest,
                   backgroundColor: AppColors.mintSurface,
@@ -155,14 +158,16 @@ class WasteReportDetailsCard extends StatelessWidget {
                     borderRadius: BorderRadius.circular(14),
                   ),
                 ),
-                icon: const Icon(
-                  Icons.center_focus_strong_rounded,
+                icon: Icon(
+                  onCenterMap != null
+                      ? Icons.center_focus_strong_rounded
+                      : Icons.open_in_new_rounded,
                   size: 18,
                   color: AppColors.primaryGreen,
                 ),
-                label: const Text(
-                  'Focus on Map',
-                  style: TextStyle(
+                label: Text(
+                  onCenterMap != null ? 'Focus on Map' : 'View Full Details',
+                  style: const TextStyle(
                     fontSize: 13.5,
                     fontWeight: FontWeight.w700,
                   ),

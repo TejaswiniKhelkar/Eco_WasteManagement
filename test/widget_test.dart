@@ -1,19 +1,25 @@
 import 'dart:async';
-import 'dart:typed_data';
 
+import 'package:ecocycle/data/sample_waste_reports.dart';
 import 'package:ecocycle/main.dart';
 import 'package:ecocycle/models/report_waste_models.dart';
 import 'package:ecocycle/models/waste_report.dart';
+import 'package:ecocycle/models/waste_report_query.dart';
 import 'package:ecocycle/screens/main_shell.dart';
 import 'package:ecocycle/screens/map_screen.dart';
 import 'package:ecocycle/screens/report_waste_screen.dart';
 import 'package:ecocycle/screens/reports_screen.dart';
+import 'package:ecocycle/screens/waste_report_details_screen.dart';
 import 'package:ecocycle/services/location_service.dart';
 import 'package:ecocycle/services/waste_report_service.dart';
 import 'package:ecocycle/theme/app_theme.dart';
+import 'package:ecocycle/utils/waste_report_filter.dart';
 import 'package:ecocycle/utils/waste_report_styles.dart';
+import 'package:ecocycle/widgets/reports/report_status_timeline.dart';
+import 'package:ecocycle/widgets/reports/report_status_updater_card.dart';
 import 'package:ecocycle/widgets/reports/waste_map_marker.dart';
 import 'package:ecocycle/widgets/reports/waste_report_details_card.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -46,12 +52,23 @@ class _FakeLocationService implements LocationService {
 class _FakeWasteReportService implements WasteReportService {
   _FakeWasteReportService({
     required this.onFetch,
+    this.onFetchById,
+    this.onUpdateStatus,
   });
+
+  final ValueNotifier<int> _changes = ValueNotifier<int>(0);
 
   Future<List<WasteReport>> Function({
     WasteCategory? categoryFilter,
     WasteReportStatus? statusFilter,
   }) onFetch;
+
+  Future<WasteReport?> Function(String id)? onFetchById;
+  Future<WasteReport> Function(String reportId, WasteReportStatus status)?
+      onUpdateStatus;
+
+  @override
+  ValueListenable<int> get changes => _changes;
 
   @override
   Future<List<WasteReport>> fetchReports({
@@ -62,6 +79,76 @@ class _FakeWasteReportService implements WasteReportService {
       categoryFilter: categoryFilter,
       statusFilter: statusFilter,
     );
+  }
+
+  @override
+  Future<List<WasteReport>> queryReports(
+    WasteReportQuery query, {
+    DateTime? referenceDate,
+  }) async {
+    final base = await onFetch(
+      categoryFilter: query.category,
+      statusFilter: query.status,
+    );
+    return WasteReportFilterEngine.apply(
+      base,
+      query,
+      referenceDate: referenceDate,
+    );
+  }
+
+  @override
+  Future<WasteReport?> fetchReportById(String id) async {
+    if (onFetchById != null) {
+      return onFetchById!(id);
+    }
+    final all = await fetchReports();
+    for (final item in all) {
+      if (item.id == id) return item;
+    }
+    return null;
+  }
+
+  @override
+  Future<WasteReport> submitReport(WasteReportDraft draft) async {
+    final photo = draft.photo;
+    final coordinates = draft.coordinates;
+    if (photo == null || coordinates == null) {
+      throw ArgumentError('Photo and coordinates are required.');
+    }
+    final created = WasteReport(
+      id: 'RPT-TEST-1',
+      category: draft.category,
+      description: draft.description.trim(),
+      imagePath: photo.localPath ?? photo.fileName,
+      imageBytes: photo.previewBytes,
+      latitude: coordinates.latitude,
+      longitude: coordinates.longitude,
+      reportedAt: DateTime.now(),
+      status: WasteReportStatus.submitted,
+      locationLabel: coordinates.address ?? coordinates.areaLabel,
+    );
+    _changes.value++;
+    return created;
+  }
+
+  @override
+  Future<WasteReport> updateReportStatus({
+    required String reportId,
+    required WasteReportStatus status,
+  }) async {
+    if (onUpdateStatus != null) {
+      final updated = await onUpdateStatus!(reportId, status);
+      _changes.value++;
+      return updated;
+    }
+    final existing = await fetchReportById(reportId);
+    if (existing == null) {
+      throw StateError('Report $reportId not found');
+    }
+    final updated = existing.copyWith(status: status);
+    _changes.value++;
+    return updated;
   }
 }
 
@@ -91,16 +178,27 @@ void main() {
     addTearDown(() => tester.binding.setSurfaceSize(null));
 
     await tester.pumpWidget(const EcoCycleApp());
+    await tester.pump();
 
     expect(find.text('EcoCycle', findRichText: true), findsOneWidget);
     expect(find.text('Welcome back, Maya'), findsOneWidget);
     expect(find.text('Cleanliness Overview'), findsOneWidget);
-    expect(find.text('92'), findsOneWidget);
+    expect(find.text('Score Unavailable'), findsOneWidget);
+    expect(find.text('Awaiting Verified Data'), findsOneWidget);
+    expect(find.text('N/A'), findsOneWidget);
+    expect(find.text('92'), findsNothing);
     expect(find.text('Report Waste'), findsOneWidget);
     expect(find.text('Nearby Waste Hotspots'), findsOneWidget);
-    expect(find.text('Oakwood Park North Gate'), findsOneWidget);
+    expect(find.text('Oakwood Park North Gate'), findsWidgets);
+    expect(find.text('Recent Reports'), findsOneWidget);
+    expect(find.text('RPT-1042'), findsOneWidget);
     expect(find.text('Waste Management Tips'), findsOneWidget);
+    expect(find.text('Segregation Guide'), findsOneWidget);
     expect(find.text('Rinse & dry recyclables first'), findsOneWidget);
+
+    // Lazy tab mounting: unvisited tabs are not mounted on startup.
+    expect(find.byType(FlutterMap, skipOffstage: false), findsNothing);
+    expect(find.text('Waste Reports', skipOffstage: false), findsNothing);
 
     expect(find.text('Home'), findsOneWidget);
     expect(find.text('Map'), findsOneWidget);
@@ -154,6 +252,10 @@ void main() {
       ),
     );
 
+    // Unvisited tabs remain unmounted until selected.
+    expect(find.byType(FlutterMap, skipOffstage: false), findsNothing);
+    expect(find.text('Waste Reports', skipOffstage: false), findsNothing);
+
     await tester.tap(find.text('Map'));
     await tester.pumpAndSettle();
     expect(find.text('Waste Map'), findsOneWidget);
@@ -163,6 +265,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Waste Reports'), findsOneWidget);
     expect(find.text('Oakwood Park North Gate'), findsWidgets);
+    // Previously visited Map tab stays preserved offstage in IndexedStack.
+    expect(find.byType(FlutterMap, skipOffstage: false), findsOneWidget);
 
     await tester.tap(find.text('Profile'));
     await tester.pump();
@@ -239,7 +343,7 @@ void main() {
     expect(find.text('RPT-1042'), findsOneWidget);
     expect(find.text('12.973850, 77.596120'), findsOneWidget);
     expect(find.text('24 Dec 2026 • 9:45 AM'), findsOneWidget);
-    expect(find.text('Pending'), findsOneWidget);
+    expect(find.text('Submitted'), findsOneWidget);
     expect(find.text('oakwood_plastic_bottles.jpg'), findsOneWidget);
 
     // Filter markers by Organic category.
@@ -313,6 +417,7 @@ void main() {
 
     WasteReport? focusedReport;
     final completer = Completer<List<WasteReport>>();
+    final backingService = SampleWasteReportService();
     final fakeReportService = _FakeWasteReportService(
       onFetch: ({categoryFilter, statusFilter}) => completer.future,
     );
@@ -331,22 +436,336 @@ void main() {
 
     expect(find.text('Loading Waste Reports'), findsOneWidget);
 
-    completer.complete(const SampleWasteReportService().fetchReports());
+    completer.complete(backingService.fetchReports());
     await tester.pumpAndSettle();
 
+    expect(find.text('Submitted'), findsWidgets);
+    expect(find.text('Under Review'), findsWidgets);
+    expect(find.text('In Progress'), findsWidgets);
+    expect(find.text('Resolved'), findsWidgets);
     expect(find.text('Oakwood Park North Gate'), findsOneWidget);
     expect(find.text('5th Ave Farmers Market'), findsOneWidget);
 
-    // Tap a report card to open full details sheet, then Focus on Map.
+    // Tap a report card to open full WasteReportDetailsScreen, then Open on Map.
     await tester.tap(find.text('Oakwood Park North Gate'));
     await tester.pumpAndSettle();
 
-    expect(find.byType(WasteReportDetailsCard), findsOneWidget);
-    expect(find.text('Focus on Map'), findsOneWidget);
+    expect(find.byType(WasteReportDetailsScreen), findsOneWidget);
+    expect(find.byType(ReportStatusTimeline), findsOneWidget);
+    expect(find.byType(ReportStatusUpdaterCard), findsOneWidget);
+    expect(find.text('Report Details'), findsOneWidget);
+    expect(find.text('Status Timeline'), findsOneWidget);
+    expect(find.text('Advance to Under Review'), findsOneWidget);
+    expect(find.text('12.973850'), findsOneWidget);
+    expect(find.text('77.596120'), findsOneWidget);
+    expect(find.text('Open on Map'), findsOneWidget);
 
-    await tester.tap(find.text('Focus on Map'));
+    await tester.ensureVisible(find.text('Open on Map'));
+    await tester.tap(find.text('Open on Map'));
     await tester.pumpAndSettle();
     expect(focusedReport?.id, 'RPT-1042');
+  });
+
+  testWidgets(
+      'Status tracking updates report status with loading, error retry, and sync',
+      (WidgetTester tester) async {
+    await tester.binding.setSurfaceSize(const Size(390, 844));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    final sampleReport = WasteReport(
+      id: 'RPT-1042',
+      category: WasteCategory.plastic,
+      description: 'Overflowing plastic bottles at north gate.',
+      imagePath: 'sample://oakwood_plastic_bottles.jpg',
+      latitude: 12.973850,
+      longitude: 77.596120,
+      reportedAt: DateTime(2026, 12, 24, 9, 45),
+      status: WasteReportStatus.submitted,
+      locationLabel: 'Oakwood Park North Gate',
+    );
+
+    var currentReport = sampleReport;
+    late Completer<WasteReport> updateCompleter;
+    late _FakeWasteReportService trackingService;
+    trackingService = _FakeWasteReportService(
+      onFetch: ({categoryFilter, statusFilter}) async {
+        if (statusFilter != null && currentReport.status != statusFilter) {
+          return const [];
+        }
+        return [currentReport];
+      },
+      onFetchById: (id) async => currentReport,
+      onUpdateStatus: (reportId, status) => updateCompleter.future,
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.light(),
+        home: ReportsScreen(
+          reportService: trackingService,
+          onViewReportOnMap: (_) {},
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Oakwood Park North Gate'));
+    await tester.pumpAndSettle();
+
+    // Trigger status update to Under Review and observe loading state.
+    updateCompleter = Completer<WasteReport>();
+    await tester.ensureVisible(find.text('Advance to Under Review'));
+    await tester.tap(find.text('Advance to Under Review'));
+    await tester.pump();
+
+    expect(find.text('Saving status update...'), findsOneWidget);
+
+    // Simulate transient error and verify retry recovers cleanly.
+    updateCompleter.completeError(Exception('Update failed'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Could not update status. Please retry.'), findsOneWidget);
+    expect(find.text('Retry'), findsOneWidget);
+
+    updateCompleter = Completer<WasteReport>();
+    await tester.ensureVisible(find.text('Retry'));
+    await tester.tap(find.text('Retry'));
+    await tester.pump();
+
+    currentReport = currentReport.copyWith(status: WasteReportStatus.underReview);
+    updateCompleter.complete(currentReport);
+    await tester.pumpAndSettle();
+
+    expect(find.text('Status updated to Under Review.'), findsOneWidget);
+    expect(find.text('Advance to In Progress'), findsOneWidget);
+
+    // Return to ReportsScreen and confirm the updated status badge is synced.
+    await tester.tap(find.byIcon(Icons.arrow_back_rounded));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Under Review'), findsWidgets);
+  });
+
+  test('WasteReportFilterEngine handles search, combined filters, date, and sort',
+      () {
+    final reports = SampleWasteReports.items;
+    final refNow = DateTime(2026, 12, 24, 15, 0);
+
+    // Sort newest first vs oldest first.
+    final newest = WasteReportFilterEngine.apply(
+      reports,
+      const WasteReportQuery(sortOrder: ReportSortOrder.newestFirst),
+      referenceDate: refNow,
+    );
+    expect(newest.first.id, 'RPT-1042');
+    expect(newest.last.id, 'RPT-1038');
+
+    final oldest = WasteReportFilterEngine.apply(
+      reports,
+      const WasteReportQuery(sortOrder: ReportSortOrder.oldestFirst),
+      referenceDate: refNow,
+    );
+    expect(oldest.first.id, 'RPT-1038');
+    expect(oldest.last.id, 'RPT-1042');
+
+    // Case-insensitive search by ID, category, and location.
+    expect(
+      WasteReportFilterEngine.apply(
+        reports,
+        const WasteReportQuery(searchQuery: '  rpt-1040 '),
+      ).single.id,
+      'RPT-1040',
+    );
+    expect(
+      WasteReportFilterEngine.apply(
+        reports,
+        const WasteReportQuery(searchQuery: 'E-WASTE'),
+      ).single.id,
+      'RPT-1040',
+    );
+    expect(
+      WasteReportFilterEngine.apply(
+        reports,
+        const WasteReportQuery(searchQuery: 'oakwood'),
+      ).single.id,
+      'RPT-1042',
+    );
+
+    // Date-based filtering: Today (2026-12-24 -> RPT-1042 & RPT-1041).
+    final todayOnly = WasteReportFilterEngine.apply(
+      reports,
+      const WasteReportQuery(datePreset: ReportDatePreset.today),
+      referenceDate: refNow,
+    );
+    expect(todayOnly.map((r) => r.id).toList(), ['RPT-1042', 'RPT-1041']);
+
+    // Combined filters: Status + Category + Date + Search.
+    final combined = WasteReportFilterEngine.apply(
+      reports,
+      const WasteReportQuery(
+        status: WasteReportStatus.inProgress,
+        category: WasteCategory.organic,
+        datePreset: ReportDatePreset.today,
+        searchQuery: 'farmers',
+      ),
+      referenceDate: refNow,
+    );
+    expect(combined.single.id, 'RPT-1041');
+
+    // Custom date range filters inclusively across calendar bounds.
+    final customRange = WasteReportFilterEngine.apply(
+      reports,
+      WasteReportQuery(
+        datePreset: ReportDatePreset.custom,
+        customDateRange: DateTimeRange(
+          start: DateTime(2026, 12, 22),
+          end: DateTime(2026, 12, 23),
+        ),
+      ),
+    );
+    expect(
+      customRange.map((r) => r.id).toList(),
+      ['RPT-1040', 'RPT-1039', 'RPT-1038'],
+    );
+  });
+
+  testWidgets(
+      'ReportsScreen supports search, sort, category/date/status filters, and Clear Filters',
+      (WidgetTester tester) async {
+    await tester.binding.setSurfaceSize(const Size(390, 844));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.light(),
+        home: Scaffold(
+          body: ReportsScreen(
+            reportService: SampleWasteReportService(),
+            referenceDate: DateTime(2026, 12, 24, 15, 0),
+            onViewReportOnMap: (_) {},
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('5 reports in history'), findsOneWidget);
+    expect(find.byType(ListView), findsOneWidget);
+
+    // Search dynamically by location (case-insensitive).
+    await tester.enterText(find.byType(TextField), 'metro');
+    await tester.pumpAndSettle();
+    expect(find.text('1 report in history'), findsOneWidget);
+    expect(find.text('Greenwood Metro Plaza'), findsOneWidget);
+    expect(find.text('Clear Filters'), findsOneWidget);
+
+    // Clear Filters restores full history.
+    await tester.ensureVisible(find.text('Clear Filters'));
+    await tester.tap(find.text('Clear Filters'));
+    await tester.pumpAndSettle();
+    expect(find.text('5 reports in history'), findsOneWidget);
+
+    // Toggle sort order to Oldest.
+    await tester.ensureVisible(find.text('Newest'));
+    await tester.tap(find.text('Newest'));
+    await tester.pumpAndSettle();
+    expect(find.text('Oldest'), findsOneWidget);
+    expect(find.text('Riverside Trailhead'), findsOneWidget);
+
+    // Filter by Category via dropdown menu + Date preset -> Empty -> Clear Filters.
+    await tester.tap(find.text('All Categories'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Paper').last);
+    await tester.pumpAndSettle();
+    expect(find.text('Civic Library East Lane'), findsOneWidget);
+
+    await tester.ensureVisible(find.text('All Dates'));
+    await tester.tap(find.text('All Dates'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Today').last);
+    await tester.pumpAndSettle();
+
+    expect(find.text('No Reports Found'), findsOneWidget);
+    await tester.tap(find.text('Clear Filters').last);
+    await tester.pumpAndSettle();
+    expect(find.text('5 reports in history'), findsOneWidget);
+  });
+
+  testWidgets(
+      'WasteReportDetailsScreen handles loading, error, not-found, and resolved states',
+      (WidgetTester tester) async {
+    await tester.binding.setSurfaceSize(const Size(390, 844));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    var shouldThrow = true;
+    var completer = Completer<WasteReport?>();
+    final fakeReportService = _FakeWasteReportService(
+      onFetch: ({categoryFilter, statusFilter}) async => const [],
+      onFetchById: (id) => completer.future,
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.light(),
+        home: WasteReportDetailsScreen(
+          reportId: 'RPT-1039',
+          reportService: fakeReportService,
+        ),
+      ),
+    );
+
+    expect(find.text('Loading Report Details'), findsOneWidget);
+
+    // Complete with error.
+    completer.completeError(Exception('Fetch failed'));
+    await tester.pumpAndSettle();
+    expect(find.text('Unable to Load Report'), findsOneWidget);
+
+    // Retry and return null (not found / empty state).
+    shouldThrow = false;
+    completer = Completer<WasteReport?>();
+    await tester.tap(find.text('Retry'));
+    await tester.pump();
+    expect(find.text('Loading Report Details'), findsOneWidget);
+
+    completer.complete(null);
+    await tester.pumpAndSettle();
+    expect(find.text('Report Not Found'), findsOneWidget);
+
+    // Render resolved report without photo across narrow and wide viewports.
+    final resolvedReport = WasteReport(
+      id: 'RPT-1039',
+      category: WasteCategory.paper,
+      description: 'Wet cardboard cartons cleared from library bay.',
+      imagePath: null,
+      latitude: 12.968940,
+      longitude: 77.597350,
+      reportedAt: DateTime(2026, 12, 23, 14, 30),
+      status: WasteReportStatus.resolved,
+      locationLabel: 'Civic Library East Lane',
+    );
+    expect(shouldThrow, isFalse);
+
+    await tester.binding.setSurfaceSize(const Size(320, 640));
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.light(),
+        home: WasteReportDetailsScreen(
+          report: resolvedReport,
+          mapTileProvider: _TestTileProvider(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('No photo was attached to this report.'), findsOneWidget);
+    expect(find.text('Resolved'), findsWidgets);
+    expect(find.text('Civic Library East Lane'), findsWidgets);
+
+    await tester.binding.setSurfaceSize(const Size(1024, 768));
+    await tester.pumpAndSettle();
+    expect(find.text('Status Timeline'), findsOneWidget);
+    expect(find.text('Location Details'), findsOneWidget);
   });
 
   testWidgets('ReportWasteScreen handles photo, category, GPS, notes, and submit',
@@ -365,6 +784,13 @@ void main() {
         theme: AppTheme.light(),
         home: ReportWasteScreen(
           locationService: fakeLocationService,
+          onPickPhoto: (source) => ReportPhotoAttachment(
+            source: source,
+            fileName: source == PhotoSource.camera
+                ? 'ecocycle_cam_01.jpg'
+                : 'ecocycle_gallery_01.jpg',
+            capturedAtLabel: 'Just now',
+          ),
           onSubmitDraft: (draft) => submittedDraft = draft,
         ),
       ),
@@ -376,24 +802,8 @@ void main() {
     expect(find.text('E-waste'), findsOneWidget);
     expect(find.text('Other'), findsOneWidget);
 
-    await tester.tap(find.text('Capture Photo'));
+    // Automatic GPS capture starts on screen open and resolves coordinates.
     await tester.pump();
-    expect(find.text('Captured via Camera'), findsOneWidget);
-    expect(find.text('ecocycle_cam_01.jpg'), findsOneWidget);
-
-    await tester.tap(find.text('Upload Gallery'));
-    await tester.pump();
-    expect(find.text('Uploaded from Gallery'), findsOneWidget);
-    expect(find.text('ecocycle_gallery_01.jpg'), findsOneWidget);
-
-    await tester.ensureVisible(find.text('E-waste'));
-    await tester.tap(find.text('E-waste'));
-    await tester.pump();
-
-    await tester.ensureVisible(find.text('Capture Current GPS Location'));
-    await tester.tap(find.text('Capture Current GPS Location'));
-    await tester.pump();
-
     expect(find.text('Fetching GPS Location...'), findsOneWidget);
     expect(find.text('Locating...'), findsOneWidget);
     expect(find.byType(CircularProgressIndicator), findsOneWidget);
@@ -408,11 +818,25 @@ void main() {
         ),
       ),
     );
-    await tester.pump();
+    await tester.pumpAndSettle();
 
     expect(find.text('12.971599'), findsOneWidget);
     expect(find.text('77.594566'), findsOneWidget);
     expect(find.text('GPS Locked'), findsOneWidget);
+
+    await tester.tap(find.text('Capture Photo'));
+    await tester.pump();
+    expect(find.text('Captured via Camera'), findsOneWidget);
+    expect(find.text('ecocycle_cam_01.jpg'), findsOneWidget);
+
+    await tester.tap(find.text('Upload Gallery'));
+    await tester.pump();
+    expect(find.text('Uploaded from Gallery'), findsOneWidget);
+    expect(find.text('ecocycle_gallery_01.jpg'), findsOneWidget);
+
+    await tester.ensureVisible(find.text('E-waste'));
+    await tester.tap(find.text('E-waste'));
+    await tester.pump();
 
     await tester.ensureVisible(find.byType(TextField));
     await tester.enterText(
@@ -433,7 +857,7 @@ void main() {
       submittedDraft!.description,
       'Discarded power bank near park bench.',
     );
-    expect(find.text('Report Ready for Submission'), findsOneWidget);
+    expect(find.text('Report Submitted'), findsOneWidget);
   });
 
   testWidgets('ReportWasteScreen handles denied and permanently denied GPS',

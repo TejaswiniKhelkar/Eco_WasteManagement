@@ -1,10 +1,11 @@
-import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import '../models/home_models.dart';
 import '../theme/app_theme.dart';
+import 'design_system/design_system.dart';
 
-/// Hero card summarizing neighborhood cleanliness score and daily eco metrics.
+/// 3D-inspired hero card summarizing neighborhood cleanliness status with an
+/// animated circular gauge and honest data-pending fallback when unavailable.
 class CleanlinessOverviewCard extends StatelessWidget {
   const CleanlinessOverviewCard({
     super.key,
@@ -15,26 +16,18 @@ class CleanlinessOverviewCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      decoration: BoxDecoration(
-        gradient: const LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [
-            Colors.white,
-            Color(0xFFF3FBF6),
-          ],
-        ),
-        borderRadius: BorderRadius.circular(24),
-        border: Border.all(color: AppColors.softMintBorder),
-        boxShadow: AppColors.cardShadow,
-      ),
+    return EcoLayeredCard(
+      gradient: AppGradients.layeredSurface,
+      borderRadius: AppRadii.xl,
+      shadows: AppShadows.elevatedHero,
+      padding: EdgeInsets.zero,
       child: LayoutBuilder(
         builder: (context, constraints) {
           final isCompact = constraints.maxWidth < 330;
+          final hasScore = overview.hasVerifiedScore;
 
           return Padding(
-            padding: EdgeInsets.all(isCompact ? 16 : 20),
+            padding: EdgeInsets.all(isCompact ? 14 : 16),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -45,71 +38,84 @@ class CleanlinessOverviewCard extends StatelessWidget {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Container(
+                          EcoGlassSurface(
                             padding: const EdgeInsets.symmetric(
-                              horizontal: 10,
-                              vertical: 5,
+                              horizontal: 9,
+                              vertical: 4,
                             ),
-                            decoration: BoxDecoration(
-                              color: AppColors.mintSurface,
-                              borderRadius: BorderRadius.circular(999),
-                            ),
+                            tintColor: hasScore
+                                ? AppColors.mintSurface
+                                : AppColors.scaffoldBackground,
+                            borderColor: hasScore
+                                ? AppColors.softMintBorder
+                                : AppColors.subtleDivider,
                             child: Row(
                               mainAxisSize: MainAxisSize.min,
                               children: [
-                                const Icon(
-                                  Icons.trending_up_rounded,
-                                  size: 14,
-                                  color: AppColors.primaryGreen,
+                                Icon(
+                                  hasScore
+                                      ? Icons.trending_up_rounded
+                                      : Icons.info_outline_rounded,
+                                  size: 13.5,
+                                  color: hasScore
+                                      ? AppColors.primaryGreen
+                                      : AppColors.textMuted,
                                 ),
-                                const SizedBox(width: 4),
+                                const SizedBox(width: 5),
                                 Flexible(
                                   child: Text(
                                     overview.trendLabel,
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
-                                      fontSize: 12,
+                                    style: TextStyle(
+                                      fontSize: 11.5,
                                       fontWeight: FontWeight.w700,
-                                      color: AppColors.deepForest,
+                                      color: hasScore
+                                          ? AppColors.deepForest
+                                          : AppColors.textSecondary,
                                     ),
                                   ),
                                 ),
                               ],
                             ),
                           ),
-                          const SizedBox(height: 12),
+                          const SizedBox(height: 9),
                           Text(
                             'Cleanliness Overview',
                             style: Theme.of(context).textTheme.titleLarge,
                           ),
-                          const SizedBox(height: 4),
+                          const SizedBox(height: 3),
                           Text(
                             overview.statusLabel,
-                            style: const TextStyle(
-                              fontSize: 14,
-                              fontWeight: FontWeight.w600,
-                              color: AppColors.primaryGreen,
+                            style: TextStyle(
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w700,
+                              color: hasScore
+                                  ? AppColors.primaryGreen
+                                  : AppColors.textSecondary,
                             ),
                           ),
-                          const SizedBox(height: 6),
+                          const SizedBox(height: 4),
                           Text(
                             overview.summary,
-                            style: Theme.of(context).textTheme.bodyMedium,
+                            style: Theme.of(context)
+                                .textTheme
+                                .bodyMedium
+                                ?.copyWith(fontSize: 13, height: 1.38),
                           ),
                         ],
                       ),
                     ),
-                    SizedBox(width: isCompact ? 12 : 20),
-                    _ScoreRing(
+                    SizedBox(width: isCompact ? 10 : 14),
+                    EcoAnimatedProgressRing(
                       score: overview.score,
-                      size: isCompact ? 80 : 98,
+                      size: isCompact ? 80 : 94,
                     ),
                   ],
                 ),
-                const SizedBox(height: 14),
+                const SizedBox(height: 12),
                 const Divider(height: 1, color: AppColors.subtleDivider),
-                const SizedBox(height: 14),
+                const SizedBox(height: 12),
                 Row(
                   children: [
                     for (var i = 0; i < overview.metrics.length; i++) ...[
@@ -129,101 +135,6 @@ class CleanlinessOverviewCard extends StatelessWidget {
   }
 }
 
-class _ScoreRing extends StatelessWidget {
-  const _ScoreRing({
-    required this.score,
-    required this.size,
-  });
-
-  final int score;
-  final double size;
-
-  @override
-  Widget build(BuildContext context) {
-    final normalized = (score.clamp(0, 100)) / 100.0;
-
-    return SizedBox(
-      width: size,
-      height: size,
-      child: CustomPaint(
-        painter: _ScoreRingPainter(progress: normalized),
-        child: Center(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(
-                '$score',
-                style: TextStyle(
-                  fontSize: size * 0.27,
-                  fontWeight: FontWeight.w800,
-                  height: 1.0,
-                  letterSpacing: -0.8,
-                  color: AppColors.deepForest,
-                ),
-              ),
-              const SizedBox(height: 2),
-              Text(
-                '/ 100',
-                style: TextStyle(
-                  fontSize: size * 0.115,
-                  fontWeight: FontWeight.w600,
-                  color: AppColors.textMuted,
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _ScoreRingPainter extends CustomPainter {
-  const _ScoreRingPainter({required this.progress});
-
-  final double progress;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final strokeWidth = size.width * 0.1;
-    final center = Offset(size.width / 2, size.height / 2);
-    final radius = (size.width - strokeWidth) / 2;
-    final rect = Rect.fromCircle(center: center, radius: radius);
-
-    final trackPaint = Paint()
-      ..color = AppColors.mintSurface
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = strokeWidth;
-
-    final progressPaint = Paint()
-      ..shader = const SweepGradient(
-        startAngle: -math.pi / 2,
-        endAngle: 1.5 * math.pi,
-        colors: [
-          AppColors.vibrantEmerald,
-          AppColors.primaryGreen,
-          AppColors.deepForest,
-        ],
-      ).createShader(rect)
-      ..style = PaintingStyle.stroke
-      ..strokeCap = StrokeCap.round
-      ..strokeWidth = strokeWidth;
-
-    canvas.drawCircle(center, radius, trackPaint);
-    canvas.drawArc(
-      rect,
-      -math.pi / 2,
-      2 * math.pi * progress,
-      false,
-      progressPaint,
-    );
-  }
-
-  @override
-  bool shouldRepaint(covariant _ScoreRingPainter oldDelegate) =>
-      oldDelegate.progress != progress;
-}
-
 class _MetricTile extends StatelessWidget {
   const _MetricTile({required this.metric});
 
@@ -234,16 +145,42 @@ class _MetricTile extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
       decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(16),
+        gradient: const LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            Colors.white,
+            AppColors.mintGlow,
+          ],
+        ),
+        borderRadius: BorderRadius.circular(AppRadii.md),
         border: Border.all(color: AppColors.subtleDivider),
+        boxShadow: [
+          BoxShadow(
+            color: AppColors.deepForest.withValues(alpha: 0.04),
+            blurRadius: 8,
+            offset: const Offset(0, 3),
+          ),
+        ],
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
-              Icon(metric.icon, size: 16, color: AppColors.primaryGreen),
+              Container(
+                width: 24,
+                height: 24,
+                decoration: BoxDecoration(
+                  color: AppColors.mintSurface,
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Icon(
+                  metric.icon,
+                  size: 14,
+                  color: AppColors.primaryGreen,
+                ),
+              ),
               const SizedBox(width: 6),
               Expanded(
                 child: FittedBox(
@@ -261,14 +198,14 @@ class _MetricTile extends StatelessWidget {
               ),
             ],
           ),
-          const SizedBox(height: 4),
+          const SizedBox(height: 6),
           Text(
             metric.label,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: const TextStyle(
               fontSize: 11.5,
-              fontWeight: FontWeight.w500,
+              fontWeight: FontWeight.w600,
               color: AppColors.textMuted,
             ),
           ),

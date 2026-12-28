@@ -1,49 +1,8 @@
 import 'package:flutter/material.dart';
 
-/// Semantic color tokens for EcoCycle's clean green-and-white Material 3 UI.
-abstract final class AppColors {
-  static const Color primaryGreen = Color(0xFF1B8A5A);
-  static const Color deepForest = Color(0xFF0F5132);
-  static const Color vibrantEmerald = Color(0xFF22A06B);
-  static const Color mintSurface = Color(0xFFE9F7EF);
-  static const Color softMintBorder = Color(0xFFCDEBD8);
+import 'design_tokens.dart';
 
-  static const Color scaffoldBackground = Color(0xFFF7FAF8);
-  static const Color cardSurface = Colors.white;
-  static const Color subtleDivider = Color(0xFFE6EEE9);
-
-  static const Color textPrimary = Color(0xFF12231A);
-  static const Color textSecondary = Color(0xFF52665B);
-  static const Color textMuted = Color(0xFF7B8E84);
-
-  static const Color warningAmber = Color(0xFFD97706);
-  static const Color warningAmberBg = Color(0xFFFEF3C7);
-  static const Color alertCoral = Color(0xFFDC2626);
-  static const Color alertCoralBg = Color(0xFFFEE2E2);
-  static const Color infoTeal = Color(0xFF0D9488);
-  static const Color infoTealBg = Color(0xFFCCFBF1);
-
-  static List<BoxShadow> get cardShadow => [
-        BoxShadow(
-          color: const Color(0xFF0F5132).withValues(alpha: 0.06),
-          blurRadius: 20,
-          offset: const Offset(0, 8),
-        ),
-        BoxShadow(
-          color: Colors.black.withValues(alpha: 0.03),
-          blurRadius: 6,
-          offset: const Offset(0, 2),
-        ),
-      ];
-
-  static List<BoxShadow> get primaryButtonShadow => [
-        BoxShadow(
-          color: primaryGreen.withValues(alpha: 0.28),
-          blurRadius: 18,
-          offset: const Offset(0, 8),
-        ),
-      ];
-}
+export 'design_tokens.dart';
 
 /// Centralized Material 3 theme configuration for EcoCycle.
 abstract final class AppTheme {
@@ -57,7 +16,7 @@ abstract final class AppTheme {
       onPrimaryContainer: AppColors.deepForest,
       secondary: AppColors.vibrantEmerald,
       onSecondary: Colors.white,
-      secondaryContainer: const Color(0xFFDDF3E6),
+      secondaryContainer: AppColors.softMint,
       onSecondaryContainer: AppColors.deepForest,
       surface: AppColors.cardSurface,
       onSurface: AppColors.textPrimary,
@@ -66,24 +25,31 @@ abstract final class AppTheme {
     );
 
     const textTheme = TextTheme(
+      displaySmall: TextStyle(
+        fontSize: 30,
+        fontWeight: FontWeight.w800,
+        letterSpacing: -0.9,
+        height: 1.15,
+        color: AppColors.textPrimary,
+      ),
       headlineMedium: TextStyle(
-        fontSize: 26,
-        fontWeight: FontWeight.w700,
-        letterSpacing: -0.6,
-        height: 1.2,
+        fontSize: 25,
+        fontWeight: FontWeight.w800,
+        letterSpacing: -0.65,
+        height: 1.18,
         color: AppColors.textPrimary,
       ),
       titleLarge: TextStyle(
-        fontSize: 20,
+        fontSize: 19.5,
         fontWeight: FontWeight.w700,
-        letterSpacing: -0.3,
+        letterSpacing: -0.35,
         height: 1.25,
         color: AppColors.textPrimary,
       ),
       titleMedium: TextStyle(
         fontSize: 16,
-        fontWeight: FontWeight.w600,
-        letterSpacing: -0.1,
+        fontWeight: FontWeight.w700,
+        letterSpacing: -0.15,
         height: 1.3,
         color: AppColors.textPrimary,
       ),
@@ -94,9 +60,9 @@ abstract final class AppTheme {
         color: AppColors.textPrimary,
       ),
       bodyLarge: TextStyle(
-        fontSize: 15,
+        fontSize: 14.5,
         fontWeight: FontWeight.w400,
-        height: 1.45,
+        height: 1.48,
         color: AppColors.textSecondary,
       ),
       bodyMedium: TextStyle(
@@ -107,7 +73,7 @@ abstract final class AppTheme {
       ),
       labelLarge: TextStyle(
         fontSize: 14,
-        fontWeight: FontWeight.w600,
+        fontWeight: FontWeight.w700,
         letterSpacing: 0.1,
         color: AppColors.textPrimary,
       ),
@@ -128,10 +94,39 @@ abstract final class AppTheme {
         color: AppColors.cardSurface,
         elevation: 0,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(20),
+          borderRadius: BorderRadius.circular(AppRadii.lg),
           side: const BorderSide(color: AppColors.subtleDivider),
         ),
         margin: EdgeInsets.zero,
+      ),
+      filledButtonTheme: FilledButtonThemeData(
+        style: FilledButton.styleFrom(
+          backgroundColor: AppColors.primaryGreen,
+          foregroundColor: Colors.white,
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(AppRadii.md),
+          ),
+          textStyle: const TextStyle(
+            fontSize: 14.5,
+            fontWeight: FontWeight.w700,
+            letterSpacing: -0.1,
+          ),
+        ),
+      ),
+      outlinedButtonTheme: OutlinedButtonThemeData(
+        style: OutlinedButton.styleFrom(
+          foregroundColor: AppColors.deepForest,
+          side: const BorderSide(color: AppColors.softMintBorder),
+          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 13),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(AppRadii.md),
+          ),
+          textStyle: const TextStyle(
+            fontSize: 14,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
       ),
       navigationBarTheme: NavigationBarThemeData(
         backgroundColor: Colors.white,
@@ -163,7 +158,9 @@ abstract final class AppTheme {
           fontSize: 13.5,
           fontWeight: FontWeight.w500,
         ),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(AppRadii.md),
+        ),
       ),
     );
   }

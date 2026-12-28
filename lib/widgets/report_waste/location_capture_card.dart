@@ -11,6 +11,7 @@ class LocationCaptureCard extends StatelessWidget {
     required this.coordinates,
     required this.onCaptureLocation,
     this.isLoading = false,
+    this.isResolvingAddress = false,
     this.errorMessage,
     this.isPermanentlyDenied = false,
     this.onOpenSettings,
@@ -20,6 +21,7 @@ class LocationCaptureCard extends StatelessWidget {
   final GpsCoordinates? coordinates;
   final VoidCallback onCaptureLocation;
   final bool isLoading;
+  final bool isResolvingAddress;
   final String? errorMessage;
   final bool isPermanentlyDenied;
   final VoidCallback? onOpenSettings;
@@ -131,6 +133,43 @@ class LocationCaptureCard extends StatelessWidget {
               ),
             ],
           ),
+          if (hasCoordinates) ...[
+            const SizedBox(height: 10),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              decoration: BoxDecoration(
+                color: AppColors.scaffoldBackground,
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: AppColors.subtleDivider),
+              ),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Icon(
+                    Icons.place_outlined,
+                    size: 16,
+                    color: AppColors.primaryGreen,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      isResolvingAddress
+                          ? 'Looking up street address...'
+                          : (coordinates!.address ??
+                              'Address unavailable offline • GPS coordinates saved'),
+                      style: const TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                        color: AppColors.textPrimary,
+                        height: 1.35,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
           if (errorMessage != null && !isLoading) ...[
             const SizedBox(height: 12),
             _PermissionFeedbackBanner(

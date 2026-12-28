@@ -31,11 +31,13 @@ class CleanlinessOverview {
   });
 
   final String zoneName;
-  final int score;
+  final int? score;
   final String statusLabel;
   final String trendLabel;
   final String summary;
   final List<CleanlinessMetric> metrics;
+
+  bool get hasVerifiedScore => score != null;
 }
 
 @immutable
@@ -84,25 +86,26 @@ class WasteTip {
 abstract final class EcoCycleSampleData {
   static const cleanlinessOverview = CleanlinessOverview(
     zoneName: 'Greenwood District',
-    score: 92,
-    statusLabel: 'Excellent Cleanliness',
-    trendLabel: '+4% this week',
-    summary: '94% of scheduled bins cleared on time across your neighborhood.',
+    score: null,
+    statusLabel: 'Score Unavailable',
+    trendLabel: 'Awaiting Verified Data',
+    summary:
+        'Cleanliness percentage will appear once verified incident data is available.',
     metrics: [
       CleanlinessMetric(
-        label: 'Resolved Today',
-        value: '18',
-        icon: Icons.verified_rounded,
+        label: 'Verified',
+        value: '--',
+        icon: Icons.verified_outlined,
       ),
       CleanlinessMetric(
-        label: 'Active Alerts',
-        value: '3',
-        icon: Icons.location_searching_rounded,
+        label: 'Resolved',
+        value: '--',
+        icon: Icons.check_circle_outline_rounded,
       ),
       CleanlinessMetric(
-        label: 'Recycled',
-        value: '42 kg',
-        icon: Icons.recycling_rounded,
+        label: 'Pending',
+        value: '--',
+        icon: Icons.hourglass_empty_rounded,
       ),
     ],
   );

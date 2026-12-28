@@ -12,21 +12,25 @@ class WasteTipsSection extends StatelessWidget {
     required this.bookmarkedTipIds,
     required this.onToggleBookmark,
     required this.onTipTap,
+    this.onViewGuideTap,
   });
 
   final List<WasteTip> tips;
   final Set<String> bookmarkedTipIds;
   final ValueChanged<String> onToggleBookmark;
   final ValueChanged<WasteTip> onTipTap;
+  final VoidCallback? onViewGuideTap;
 
   @override
   Widget build(BuildContext context) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const SectionHeader(
+        SectionHeader(
           title: 'Waste Management Tips',
           subtitle: 'Simple daily habits that boost neighborhood recycling',
+          actionLabel: onViewGuideTap != null ? 'Segregation Guide' : null,
+          onActionTap: onViewGuideTap,
         ),
         const SizedBox(height: 14),
         LayoutBuilder(

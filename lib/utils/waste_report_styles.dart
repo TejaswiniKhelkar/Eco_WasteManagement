@@ -43,11 +43,17 @@ abstract final class WasteReportStyles {
 
   static StatusVisualStyle statusStyle(WasteReportStatus status) {
     return switch (status) {
-      WasteReportStatus.pending => const StatusVisualStyle(
-          label: 'Pending',
+      WasteReportStatus.submitted => const StatusVisualStyle(
+          label: 'Submitted',
           foreground: AppColors.warningAmber,
           background: AppColors.warningAmberBg,
-          icon: Icons.schedule_rounded,
+          icon: Icons.upload_file_rounded,
+        ),
+      WasteReportStatus.underReview => const StatusVisualStyle(
+          label: 'Under Review',
+          foreground: Color(0xFF0284C7),
+          background: Color(0xFFE0F2FE),
+          icon: Icons.fact_check_outlined,
         ),
       WasteReportStatus.inProgress => const StatusVisualStyle(
           label: 'In Progress',

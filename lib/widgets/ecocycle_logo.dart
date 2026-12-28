@@ -1,13 +1,14 @@
 import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 
 import '../theme/app_theme.dart';
 
-/// Branded EcoCycle emblem and wordmark.
+/// Branded 3D-inspired EcoCycle emblem and wordmark.
 class EcoCycleLogo extends StatelessWidget {
   const EcoCycleLogo({
     super.key,
-    this.markSize = 40,
+    this.markSize = 42,
     this.showTagline = true,
   });
 
@@ -23,25 +24,44 @@ class EcoCycleLogo extends StatelessWidget {
           width: markSize,
           height: markSize,
           decoration: BoxDecoration(
-            gradient: const LinearGradient(
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-              colors: [
-                AppColors.vibrantEmerald,
-                AppColors.deepForest,
-              ],
+            gradient: AppGradients.forestBadge3d,
+            borderRadius: BorderRadius.circular(markSize * 0.33),
+            border: Border.all(
+              color: AppColors.emeraldGlow.withValues(alpha: 0.45),
+              width: 1.0,
             ),
-            borderRadius: BorderRadius.circular(markSize * 0.32),
             boxShadow: [
               BoxShadow(
-                color: AppColors.primaryGreen.withValues(alpha: 0.24),
-                blurRadius: 12,
-                offset: const Offset(0, 4),
+                color: AppColors.deepForest.withValues(alpha: 0.28),
+                blurRadius: 14,
+                offset: const Offset(0, 6),
+              ),
+              BoxShadow(
+                color: AppColors.emeraldGlow.withValues(alpha: 0.22),
+                blurRadius: 8,
+                offset: const Offset(0, -1),
               ),
             ],
           ),
-          child: CustomPaint(
-            painter: _EcoCycleMarkPainter(),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(markSize * 0.33 - 1),
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                border: Border(
+                  top: BorderSide(
+                    color: Colors.white.withValues(alpha: 0.52),
+                    width: 1.2,
+                  ),
+                  bottom: const BorderSide(
+                    color: AppColors.depthBevelGreen,
+                    width: 2.5,
+                  ),
+                ),
+              ),
+              child: CustomPaint(
+                painter: _EcoCycleMarkPainter(),
+              ),
+            ),
           ),
         ),
         const SizedBox(width: 12),
@@ -52,9 +72,9 @@ class EcoCycleLogo extends StatelessWidget {
             RichText(
               text: const TextSpan(
                 style: TextStyle(
-                  fontSize: 21,
+                  fontSize: 21.5,
                   fontWeight: FontWeight.w800,
-                  letterSpacing: -0.6,
+                  letterSpacing: -0.65,
                   height: 1.05,
                 ),
                 children: [
@@ -76,7 +96,7 @@ class EcoCycleLogo extends StatelessWidget {
                 style: TextStyle(
                   fontSize: 9.5,
                   fontWeight: FontWeight.w700,
-                  letterSpacing: 1.1,
+                  letterSpacing: 1.15,
                   color: AppColors.textMuted,
                 ),
               ),
@@ -94,37 +114,54 @@ class _EcoCycleMarkPainter extends CustomPainter {
     final center = Offset(size.width / 2, size.height / 2);
     final radius = size.width * 0.29;
 
+    // Subtle top-left gloss spot for 3D depth.
+    final sheenPaint = Paint()
+      ..shader = RadialGradient(
+        center: const Alignment(-0.55, -0.55),
+        radius: 0.85,
+        colors: [
+          Colors.white.withValues(alpha: 0.28),
+          Colors.transparent,
+        ],
+      ).createShader(Offset.zero & size);
+    canvas.drawRect(Offset.zero & size, sheenPaint);
+
     final arcPaint = Paint()
-      ..color = Colors.white.withValues(alpha: 0.92)
+      ..color = Colors.white.withValues(alpha: 0.94)
       ..style = PaintingStyle.stroke
-      ..strokeWidth = size.width * 0.085
+      ..strokeWidth = size.width * 0.082
       ..strokeCap = StrokeCap.round;
 
     final rect = Rect.fromCircle(center: center, radius: radius);
-    // Two circular cycle arcs forming an eco loop around the center leaf.
     canvas.drawArc(rect, -math.pi * 0.85, math.pi * 0.72, false, arcPaint);
     canvas.drawArc(rect, math.pi * 0.15, math.pi * 0.72, false, arcPaint);
 
-    // Stylized leaf silhouette in the center.
+    // Stylized sculpted leaf silhouette in the center.
     final leafPath = Path()
-      ..moveTo(center.dx, center.dy - size.height * 0.17)
+      ..moveTo(center.dx, center.dy - size.height * 0.18)
       ..quadraticBezierTo(
-        center.dx + size.width * 0.18,
+        center.dx + size.width * 0.19,
         center.dy - size.height * 0.03,
         center.dx,
-        center.dy + size.height * 0.17,
+        center.dy + size.height * 0.18,
       )
       ..quadraticBezierTo(
-        center.dx - size.width * 0.18,
+        center.dx - size.width * 0.19,
         center.dy - size.height * 0.03,
         center.dx,
-        center.dy - size.height * 0.17,
+        center.dy - size.height * 0.18,
       )
       ..close();
 
     final leafPaint = Paint()
-      ..color = const Color(0xFFD8F3DC)
-      ..style = PaintingStyle.fill;
+      ..shader = const LinearGradient(
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+        colors: [
+          Colors.white,
+          AppColors.softMint,
+        ],
+      ).createShader(rect);
 
     canvas.drawPath(leafPath, leafPaint);
   }

@@ -10,6 +10,7 @@ import '../theme/app_theme.dart';
 import '../utils/waste_report_styles.dart';
 import '../widgets/reports/waste_map_marker.dart';
 import '../widgets/reports/waste_report_details_card.dart';
+import 'waste_report_details_screen.dart';
 
 /// Interactive OpenStreetMap screen displaying live GPS coordinates and
 /// color-coded waste report markers with tap-to-inspect popups.
@@ -18,7 +19,7 @@ class MapScreen extends StatefulWidget {
     super.key,
     this.isActive = true,
     this.locationService = const GeolocatorLocationService(),
-    this.reportService = const SampleWasteReportService(),
+    this.reportService,
     this.tileProvider,
     this.focusedReport,
   });
@@ -26,7 +27,7 @@ class MapScreen extends StatefulWidget {
   /// Controls whether GPS fetching starts automatically when embedded in tabs.
   final bool isActive;
   final LocationService locationService;
-  final WasteReportService reportService;
+  final WasteReportService? reportService;
   final TileProvider? tileProvider;
   final WasteReport? focusedReport;
 
@@ -39,6 +40,7 @@ class _MapScreenState extends State<MapScreen> {
   static const double _defaultZoom = 14.5;
 
   final MapController _mapController = MapController();
+  late final WasteReportService _reportService;
 
   GpsCoordinates? _coordinates;
   bool _isFetchingLocation = false;
@@ -55,6 +57,8 @@ class _MapScreenState extends State<MapScreen> {
   @override
   void initState() {
     super.initState();
+    _reportService = widget.reportService ?? SampleWasteReportService();
+    _reportService.changes.addListener(_onReportsChanged);
     _selectedReport = widget.focusedReport;
     _loadReports();
     if (widget.isActive) {
@@ -90,8 +94,13 @@ class _MapScreenState extends State<MapScreen> {
 
   @override
   void dispose() {
+    _reportService.changes.removeListener(_onReportsChanged);
     _mapController.dispose();
     super.dispose();
+  }
+
+  void _onReportsChanged() {
+    _loadReports(category: _selectedCategory);
   }
 
   LatLng? get _currentLatLng {
@@ -107,18 +116,24 @@ class _MapScreenState extends State<MapScreen> {
     });
 
     try {
-      final fetched = await widget.reportService.fetchReports(
+      final fetched = await _reportService.fetchReports(
         categoryFilter: category,
       );
       if (!mounted) return;
+      WasteReport? refreshedSelected;
+      if (_selectedReport != null) {
+        for (final item in fetched) {
+          if (item.id == _selectedReport!.id) {
+            refreshedSelected = item;
+            break;
+          }
+        }
+      }
       setState(() {
         _reports = fetched;
         _isLoadingReports = false;
         _reportsError = null;
-        if (_selectedReport != null &&
-            !fetched.any((r) => r.id == _selectedReport!.id)) {
-          _selectedReport = null;
-        }
+        _selectedReport = refreshedSelected;
       });
     } catch (_) {
       if (!mounted) return;
@@ -354,6 +369,22 @@ class _MapScreenState extends State<MapScreen> {
                               child: WasteReportDetailsCard(
                                 report: _selectedReport!,
                                 compact: true,
+                                onViewFullDetails: () {
+                                  final selected = _selectedReport!;
+                                  Navigator.of(context).push(
+                                    MaterialPageRoute<void>(
+                                      builder: (detailsContext) =>
+                                          WasteReportDetailsScreen(
+                                        report: selected,
+                                        reportService: _reportService,
+                                        locationService: widget.locationService,
+                                        mapTileProvider: widget.tileProvider,
+                                        onOpenOnMap: (_) =>
+                                            Navigator.of(detailsContext).pop(),
+                                      ),
+                                    ),
+                                  );
+                                },
                                 onClose: () {
                                   setState(() {
                                     _selectedReport = null;

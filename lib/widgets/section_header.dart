@@ -1,8 +1,9 @@
 import 'package:flutter/material.dart';
 
 import '../theme/app_theme.dart';
+import 'design_system/design_system.dart';
 
-/// Consistent section header with optional badge and trailing action.
+/// Consistent section header with optional glass badge and trailing action.
 class SectionHeader extends StatelessWidget {
   const SectionHeader({
     super.key,
@@ -37,28 +38,26 @@ class SectionHeader extends StatelessWidget {
                 children: [
                   Text(title, style: textTheme.titleLarge),
                   if (badgeText != null)
-                    Container(
+                    EcoGlassSurface(
                       padding: const EdgeInsets.symmetric(
-                        horizontal: 8,
+                        horizontal: 9,
                         vertical: 3,
                       ),
-                      decoration: BoxDecoration(
-                        color: AppColors.mintSurface,
-                        borderRadius: BorderRadius.circular(999),
-                      ),
+                      tintColor: AppColors.mintSurface,
+                      borderColor: AppColors.softMintBorder,
                       child: Text(
                         badgeText!,
                         style: const TextStyle(
                           fontSize: 11.5,
                           fontWeight: FontWeight.w700,
-                          color: AppColors.primaryGreen,
+                          color: AppColors.deepForest,
                         ),
                       ),
                     ),
                 ],
               ),
               if (subtitle != null) ...[
-                const SizedBox(height: 2),
+                const SizedBox(height: 3),
                 Text(subtitle!, style: textTheme.bodyMedium),
               ],
             ],
@@ -80,7 +79,7 @@ class SectionHeader extends StatelessWidget {
                   actionLabel!,
                   style: const TextStyle(
                     fontSize: 13.5,
-                    fontWeight: FontWeight.w600,
+                    fontWeight: FontWeight.w700,
                   ),
                 ),
                 const SizedBox(width: 2),
