@@ -23,6 +23,15 @@ class PlacemarkGeocodingService implements GeocodingService {
     required double latitude,
     required double longitude,
   }) async {
+    if (!latitude.isFinite ||
+        !longitude.isFinite ||
+        latitude < -90 ||
+        latitude > 90 ||
+        longitude < -180 ||
+        longitude > 180) {
+      return null;
+    }
+
     try {
       final client = geocoding ?? Geocoding();
       final placemarks = await client
@@ -43,10 +52,16 @@ class PlacemarkGeocodingService implements GeocodingService {
       }
 
       addUnique(place.street);
+      if ((place.street?.trim() ?? '').isEmpty) {
+        addUnique(place.thoroughfare);
+      }
       addUnique(place.subLocality);
       addUnique(place.locality);
       addUnique(place.administrativeArea);
       addUnique(place.postalCode);
+      if (parts.isEmpty) {
+        addUnique(place.name);
+      }
 
       if (parts.isEmpty) return null;
       return parts.join(', ');

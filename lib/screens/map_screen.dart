@@ -53,6 +53,7 @@ class _MapScreenState extends State<MapScreen> {
   String? _reportsError;
   WasteCategory? _selectedCategory;
   WasteReport? _selectedReport;
+  int _reportsRequestSequence = 0;
 
   @override
   void initState() {
@@ -110,6 +111,7 @@ class _MapScreenState extends State<MapScreen> {
   }
 
   Future<void> _loadReports({WasteCategory? category}) async {
+    final requestId = ++_reportsRequestSequence;
     setState(() {
       _isLoadingReports = true;
       _reportsError = null;
@@ -119,10 +121,21 @@ class _MapScreenState extends State<MapScreen> {
       final fetched = await _reportService.fetchReports(
         categoryFilter: category,
       );
-      if (!mounted) return;
+      if (!mounted || requestId != _reportsRequestSequence) return;
+      final validReports = fetched
+          .where(
+            (r) =>
+                r.latitude.isFinite &&
+                r.longitude.isFinite &&
+                r.latitude >= -90 &&
+                r.latitude <= 90 &&
+                r.longitude >= -180 &&
+                r.longitude <= 180,
+          )
+          .toList(growable: false);
       WasteReport? refreshedSelected;
       if (_selectedReport != null) {
-        for (final item in fetched) {
+        for (final item in validReports) {
           if (item.id == _selectedReport!.id) {
             refreshedSelected = item;
             break;
@@ -130,13 +143,13 @@ class _MapScreenState extends State<MapScreen> {
         }
       }
       setState(() {
-        _reports = fetched;
+        _reports = validReports;
         _isLoadingReports = false;
         _reportsError = null;
         _selectedReport = refreshedSelected;
       });
     } catch (_) {
-      if (!mounted) return;
+      if (!mounted || requestId != _reportsRequestSequence) return;
       setState(() {
         _isLoadingReports = false;
         _reportsError = 'Could not load waste reports. Tap retry.';

@@ -1,10 +1,14 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_map/flutter_map.dart';
+import 'package:latlong2/latlong.dart';
 
 import '../../models/report_waste_models.dart';
 import '../../theme/app_theme.dart';
+import '../design_system/design_system.dart';
 
-/// Reusable GPS location card showing capture action, loading state,
-/// permission error feedback, and latitude/longitude readouts.
+/// Layered 3D GPS location card showing mini OpenStreetMap preview,
+/// location confirmation, loading state, permission feedback, and
+/// latitude/longitude readouts.
 class LocationCaptureCard extends StatelessWidget {
   const LocationCaptureCard({
     super.key,
@@ -16,6 +20,7 @@ class LocationCaptureCard extends StatelessWidget {
     this.isPermanentlyDenied = false,
     this.onOpenSettings,
     this.settingsActionLabel = 'Open Settings',
+    this.mapTileProvider,
   });
 
   final GpsCoordinates? coordinates;
@@ -26,10 +31,12 @@ class LocationCaptureCard extends StatelessWidget {
   final bool isPermanentlyDenied;
   final VoidCallback? onOpenSettings;
   final String settingsActionLabel;
+  final TileProvider? mapTileProvider;
 
   @override
   Widget build(BuildContext context) {
     final textTheme = Theme.of(context).textTheme;
+    final disableAnimations = MediaQuery.disableAnimationsOf(context);
     final hasCoordinates = coordinates != null;
 
     final statusLabel = isLoading
@@ -40,19 +47,40 @@ class LocationCaptureCard extends StatelessWidget {
 
     final statusActive = isLoading || hasCoordinates;
 
-    return Container(
+    return EcoLayeredCard(
+      borderRadius: AppRadii.xl,
+      shadows: AppShadows.layeredCard,
       padding: const EdgeInsets.all(18),
-      decoration: BoxDecoration(
-        color: AppColors.cardSurface,
-        borderRadius: BorderRadius.circular(22),
-        border: Border.all(color: AppColors.subtleDivider),
-        boxShadow: AppColors.cardShadow,
-      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
+              Container(
+                width: 40,
+                height: 40,
+                decoration: BoxDecoration(
+                  gradient: hasCoordinates
+                      ? AppGradients.forestBadge3d
+                      : const LinearGradient(
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
+                          colors: [Colors.white, AppColors.mintSurface],
+                        ),
+                  borderRadius: BorderRadius.circular(AppRadii.sm),
+                  border: Border.all(
+                    color: hasCoordinates
+                        ? AppColors.emeraldGlow.withValues(alpha: 0.45)
+                        : AppColors.softMintBorder,
+                  ),
+                ),
+                child: Icon(
+                  Icons.my_location_rounded,
+                  size: 20,
+                  color: hasCoordinates ? Colors.white : AppColors.primaryGreen,
+                ),
+              ),
+              const SizedBox(width: 12),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -71,19 +99,14 @@ class LocationCaptureCard extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: 8),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
-                decoration: BoxDecoration(
-                  color: statusActive
-                      ? AppColors.mintSurface
-                      : AppColors.scaffoldBackground,
-                  borderRadius: BorderRadius.circular(999),
-                  border: Border.all(
-                    color: statusActive
-                        ? AppColors.softMintBorder
-                        : AppColors.subtleDivider,
-                  ),
-                ),
+              EcoGlassSurface(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                tintColor: statusActive
+                    ? AppColors.mintSurface
+                    : AppColors.scaffoldBackground,
+                borderColor: statusActive
+                    ? AppColors.softMintBorder
+                    : AppColors.subtleDivider,
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
@@ -114,6 +137,23 @@ class LocationCaptureCard extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 14),
+          AnimatedSwitcher(
+            duration: disableAnimations ? Duration.zero : AppMotion.medium,
+            switchInCurve: AppMotion.standardCurve,
+            child: hasCoordinates
+                ? _MiniMapPreview(
+                    key: ValueKey<String>(
+                      '${coordinates!.latitude}_${coordinates!.longitude}',
+                    ),
+                    coordinates: coordinates!,
+                    tileProvider: mapTileProvider,
+                  )
+                : _MiniMapPlaceholder(
+                    key: const ValueKey<String>('map_placeholder'),
+                    isLoading: isLoading,
+                  ),
+          ),
+          const SizedBox(height: 12),
           Row(
             children: [
               Expanded(
@@ -137,34 +177,62 @@ class LocationCaptureCard extends StatelessWidget {
             const SizedBox(height: 10),
             Container(
               width: double.infinity,
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
               decoration: BoxDecoration(
-                color: AppColors.scaffoldBackground,
-                borderRadius: BorderRadius.circular(14),
-                border: Border.all(color: AppColors.subtleDivider),
+                gradient: AppGradients.mintHeroSurface,
+                borderRadius: BorderRadius.circular(AppRadii.md),
+                border: Border.all(color: AppColors.softMintBorder),
               ),
-              child: Row(
+              child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Icon(
-                    Icons.place_outlined,
-                    size: 16,
-                    color: AppColors.primaryGreen,
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      isResolvingAddress
-                          ? 'Looking up street address...'
-                          : (coordinates!.address ??
-                              'Address unavailable offline • GPS coordinates saved'),
-                      style: const TextStyle(
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w600,
-                        color: AppColors.textPrimary,
-                        height: 1.35,
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Icon(
+                        Icons.place_rounded,
+                        size: 17,
+                        color: AppColors.primaryGreen,
                       ),
-                    ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          isResolvingAddress
+                              ? 'Looking up street address...'
+                              : (coordinates!.address ??
+                                  'Address unavailable offline • GPS coordinates saved'),
+                          style: const TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w600,
+                            color: AppColors.textPrimary,
+                            height: 1.35,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      const Icon(
+                        Icons.verified_rounded,
+                        size: 14,
+                        color: AppColors.primaryGreen,
+                      ),
+                      const SizedBox(width: 5),
+                      Expanded(
+                        child: Text(
+                          isResolvingAddress
+                              ? 'GPS coordinates confirmed • resolving street name'
+                              : 'Location confirmed for waste report pin',
+                          style: const TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w700,
+                            color: AppColors.deepForest,
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 ],
               ),
@@ -180,51 +248,252 @@ class LocationCaptureCard extends StatelessWidget {
             ),
           ],
           const SizedBox(height: 14),
-          SizedBox(
-            width: double.infinity,
-            child: OutlinedButton.icon(
-              onPressed: isLoading ? null : onCaptureLocation,
-              style: OutlinedButton.styleFrom(
-                foregroundColor: AppColors.deepForest,
-                backgroundColor: AppColors.mintSurface,
-                disabledBackgroundColor: AppColors.mintSurface.withValues(
-                  alpha: 0.65,
+          EcoPressScale(
+            listenOnly: true,
+            child: SizedBox(
+              width: double.infinity,
+              child: OutlinedButton.icon(
+                onPressed: isLoading ? null : onCaptureLocation,
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: AppColors.deepForest,
+                  backgroundColor: AppColors.mintSurface,
+                  disabledBackgroundColor: AppColors.mintSurface.withValues(
+                    alpha: 0.65,
+                  ),
+                  side: const BorderSide(color: AppColors.softMintBorder),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 13,
+                  ),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(AppRadii.md),
+                  ),
                 ),
-                side: const BorderSide(color: AppColors.softMintBorder),
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 16,
-                  vertical: 13,
-                ),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(14),
-                ),
-              ),
-              icon: isLoading
-                  ? const SizedBox(
-                      width: 18,
-                      height: 18,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 2.2,
+                icon: isLoading
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2.2,
+                          color: AppColors.primaryGreen,
+                        ),
+                      )
+                    : Icon(
+                        hasCoordinates
+                            ? Icons.refresh_rounded
+                            : Icons.my_location_rounded,
+                        size: 19,
                         color: AppColors.primaryGreen,
                       ),
-                    )
-                  : Icon(
-                      hasCoordinates
-                          ? Icons.refresh_rounded
-                          : Icons.my_location_rounded,
-                      size: 19,
-                      color: AppColors.primaryGreen,
-                    ),
-              label: Text(
-                isLoading
-                    ? 'Fetching GPS Location...'
-                    : hasCoordinates
-                        ? 'Refresh GPS Location'
-                        : 'Capture Current GPS Location',
-                style: const TextStyle(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w700,
+                label: Text(
+                  isLoading
+                      ? 'Fetching GPS Location...'
+                      : hasCoordinates
+                          ? 'Refresh GPS Location'
+                          : 'Capture Current GPS Location',
+                  style: const TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w700,
+                  ),
                 ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _MiniMapPreview extends StatelessWidget {
+  const _MiniMapPreview({
+    super.key,
+    required this.coordinates,
+    this.tileProvider,
+  });
+
+  final GpsCoordinates coordinates;
+  final TileProvider? tileProvider;
+
+  @override
+  Widget build(BuildContext context) {
+    final point = LatLng(coordinates.latitude, coordinates.longitude);
+
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(AppRadii.lg),
+        border: Border.all(color: AppColors.softMintBorder, width: 1.2),
+        boxShadow: [
+          BoxShadow(
+            color: AppColors.deepForest.withValues(alpha: 0.10),
+            blurRadius: 12,
+            offset: const Offset(0, 5),
+          ),
+        ],
+      ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(AppRadii.lg - 1),
+        child: SizedBox(
+          height: 138,
+          width: double.infinity,
+          child: Stack(
+            children: [
+              AbsorbPointer(
+                child: FlutterMap(
+                  options: MapOptions(
+                    initialCenter: point,
+                    initialZoom: 16.0,
+                    interactionOptions: const InteractionOptions(
+                      flags: InteractiveFlag.none,
+                    ),
+                  ),
+                  children: [
+                    TileLayer(
+                      urlTemplate:
+                          'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                      userAgentPackageName: 'com.example.ecocycle',
+                      tileProvider: tileProvider ?? NetworkTileProvider(),
+                    ),
+                    CircleLayer(
+                      circles: [
+                        CircleMarker(
+                          point: point,
+                          radius: (coordinates.accuracyMeters ?? 25)
+                              .clamp(12, 80)
+                              .toDouble(),
+                          useRadiusInMeter: true,
+                          color: AppColors.primaryGreen.withValues(alpha: 0.16),
+                          borderColor:
+                              AppColors.primaryGreen.withValues(alpha: 0.55),
+                          borderStrokeWidth: 1.5,
+                        ),
+                      ],
+                    ),
+                    MarkerLayer(
+                      markers: [
+                        Marker(
+                          point: point,
+                          width: 44,
+                          height: 44,
+                          alignment: Alignment.topCenter,
+                          child: Container(
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              gradient: AppGradients.forestBadge3d,
+                              border: Border.all(
+                                color: Colors.white,
+                                width: 2.2,
+                              ),
+                              boxShadow: [
+                                BoxShadow(
+                                  color: AppColors.deepForest
+                                      .withValues(alpha: 0.32),
+                                  blurRadius: 10,
+                                  offset: const Offset(0, 4),
+                                ),
+                              ],
+                            ),
+                            child: const Icon(
+                              Icons.location_on_rounded,
+                              color: Colors.white,
+                              size: 20,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+              Positioned(
+                top: 8,
+                left: 8,
+                child: EcoGlassSurface(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 9,
+                    vertical: 4,
+                  ),
+                  tintColor: AppColors.glassWhite,
+                  borderColor: AppColors.softMintBorder,
+                  child: const Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        Icons.map_rounded,
+                        size: 13,
+                        color: AppColors.primaryGreen,
+                      ),
+                      SizedBox(width: 4),
+                      Text(
+                        'Mini Map Preview',
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                          color: AppColors.deepForest,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _MiniMapPlaceholder extends StatelessWidget {
+  const _MiniMapPlaceholder({
+    super.key,
+    required this.isLoading,
+  });
+
+  final bool isLoading;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      height: 112,
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      decoration: BoxDecoration(
+        gradient: const LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [AppColors.mintGlow, Color(0xFFE7F5ED)],
+        ),
+        borderRadius: BorderRadius.circular(AppRadii.lg),
+        border: Border.all(color: AppColors.softMintBorder),
+      ),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Container(
+            width: 40,
+            height: 40,
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: AppColors.softMintBorder),
+            ),
+            child: Icon(
+              isLoading ? Icons.gps_fixed_rounded : Icons.map_outlined,
+              color: AppColors.primaryGreen,
+              size: 20,
+            ),
+          ),
+          const SizedBox(width: 12),
+          Flexible(
+            child: Text(
+              isLoading
+                  ? 'Acquiring GPS signal for map preview...'
+                  : 'Capture GPS location to preview map pin',
+              style: const TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w600,
+                color: AppColors.textSecondary,
               ),
             ),
           ),
@@ -335,11 +604,27 @@ class _CoordinateTile extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
       decoration: BoxDecoration(
-        color: isActive ? const Color(0xFFF4FBF7) : AppColors.scaffoldBackground,
+        gradient: isActive
+            ? const LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: [Colors.white, AppColors.mintGlow],
+              )
+            : null,
+        color: isActive ? null : AppColors.scaffoldBackground,
         borderRadius: BorderRadius.circular(14),
         border: Border.all(
           color: isActive ? AppColors.softMintBorder : AppColors.subtleDivider,
         ),
+        boxShadow: isActive
+            ? [
+                BoxShadow(
+                  color: AppColors.deepForest.withValues(alpha: 0.05),
+                  blurRadius: 8,
+                  offset: const Offset(0, 3),
+                ),
+              ]
+            : null,
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,

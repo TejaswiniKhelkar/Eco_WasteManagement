@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_map/flutter_map.dart';
 
 import '../models/report_waste_models.dart';
 import '../models/waste_report.dart';
@@ -9,14 +10,16 @@ import '../services/location_service.dart';
 import '../services/waste_report_service.dart';
 import '../theme/app_theme.dart';
 import '../utils/report_formatters.dart';
+import '../widgets/design_system/design_system.dart';
 import '../widgets/report_waste/location_capture_card.dart';
 import '../widgets/report_waste/photo_evidence_card.dart';
 import '../widgets/report_waste/report_description_card.dart';
 import '../widgets/report_waste/submit_report_button.dart';
 import '../widgets/report_waste/waste_category_selector.dart';
 
-/// Screen for reporting a waste hotspot with real photo capture/compression,
-/// category selection, GPS + reverse-geocoded address, and local submission.
+/// 3D-inspired screen for reporting a waste hotspot with real photo
+/// capture/compression, category selection, GPS + mini map preview +
+/// reverse-geocoded address, and local/backend submission.
 class ReportWasteScreen extends StatefulWidget {
   const ReportWasteScreen({
     super.key,
@@ -30,6 +33,7 @@ class ReportWasteScreen extends StatefulWidget {
     this.geocodingService = const PlacemarkGeocodingService(),
     this.reportService,
     this.autoCaptureLocation = true,
+    this.mapTileProvider,
   });
 
   final ReportPhotoAttachment? Function(PhotoSource source)? onPickPhoto;
@@ -42,6 +46,7 @@ class ReportWasteScreen extends StatefulWidget {
   final GeocodingService geocodingService;
   final WasteReportService? reportService;
   final bool autoCaptureLocation;
+  final TileProvider? mapTileProvider;
 
   @override
   State<ReportWasteScreen> createState() => _ReportWasteScreenState();
@@ -65,6 +70,7 @@ class _ReportWasteScreenState extends State<ReportWasteScreen> {
   bool _isResolvingAddress = false;
   LocationStatus? _locationStatus;
   String? _locationErrorMessage;
+  int _locationRequestSequence = 0;
 
   bool _isSubmitting = false;
 
@@ -190,9 +196,12 @@ class _ReportWasteScreenState extends State<ReportWasteScreen> {
   Future<void> _handleCaptureLocation({bool showErrorSnackBar = true}) async {
     if (_isFetchingLocation || _isSubmitting) return;
 
+    final requestId = ++_locationRequestSequence;
+
     final overridden = widget.onFetchCoordinates?.call();
     if (overridden != null) {
       setState(() {
+        _isResolvingAddress = false;
         _coordinates = overridden;
         _locationStatus = LocationStatus.success;
         _locationErrorMessage = null;
@@ -202,13 +211,16 @@ class _ReportWasteScreenState extends State<ReportWasteScreen> {
 
     setState(() {
       _isFetchingLocation = true;
+      _isResolvingAddress = false;
       _locationErrorMessage = null;
     });
 
     final result = await widget.locationService.fetchCurrentLocation();
-    if (!mounted) return;
+    if (!mounted || requestId != _locationRequestSequence) return;
 
-    if (!result.isSuccess || result.coordinates == null) {
+    if (!result.isSuccess ||
+        result.coordinates == null ||
+        !result.coordinates!.isValid) {
       final message =
           result.message ?? 'Unable to fetch GPS location. Please try again.';
       setState(() {
@@ -242,7 +254,7 @@ class _ReportWasteScreenState extends State<ReportWasteScreen> {
       latitude: captured.latitude,
       longitude: captured.longitude,
     );
-    if (!mounted) return;
+    if (!mounted || requestId != _locationRequestSequence) return;
 
     setState(() {
       _isResolvingAddress = false;
@@ -317,8 +329,10 @@ class _ReportWasteScreenState extends State<ReportWasteScreen> {
 
       widget.onSubmitDraft?.call(draft);
 
+      _locationRequestSequence++;
       setState(() {
         _isSubmitting = false;
+        _isResolvingAddress = false;
         _attachedPhoto = null;
         _coordinates = null;
         _descriptionController.clear();
@@ -341,7 +355,7 @@ class _ReportWasteScreenState extends State<ReportWasteScreen> {
       isScrollControlled: true,
       backgroundColor: Colors.white,
       shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(26)),
+        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
       ),
       builder: (sheetContext) {
         return SafeArea(
@@ -353,11 +367,11 @@ class _ReportWasteScreenState extends State<ReportWasteScreen> {
               children: [
                 Center(
                   child: Container(
-                    width: 40,
+                    width: 42,
                     height: 4,
                     decoration: BoxDecoration(
                       color: AppColors.subtleDivider,
-                      borderRadius: BorderRadius.circular(999),
+                      borderRadius: BorderRadius.circular(AppRadii.pill),
                     ),
                   ),
                 ),
@@ -365,15 +379,22 @@ class _ReportWasteScreenState extends State<ReportWasteScreen> {
                 Row(
                   children: [
                     Container(
-                      width: 44,
-                      height: 44,
+                      width: 46,
+                      height: 46,
                       decoration: BoxDecoration(
-                        color: AppColors.mintSurface,
-                        borderRadius: BorderRadius.circular(14),
+                        gradient: AppGradients.forestBadge3d,
+                        borderRadius: BorderRadius.circular(AppRadii.md),
+                        boxShadow: [
+                          BoxShadow(
+                            color: AppColors.deepForest.withValues(alpha: 0.22),
+                            blurRadius: 12,
+                            offset: const Offset(0, 5),
+                          ),
+                        ],
                       ),
                       child: const Icon(
                         Icons.verified_rounded,
-                        color: AppColors.primaryGreen,
+                        color: Colors.white,
                       ),
                     ),
                     const SizedBox(width: 12),
@@ -384,7 +405,7 @@ class _ReportWasteScreenState extends State<ReportWasteScreen> {
                           Text(
                             'Report Submitted',
                             style: TextStyle(
-                              fontSize: 17,
+                              fontSize: 17.5,
                               fontWeight: FontWeight.w700,
                               color: AppColors.textPrimary,
                             ),
@@ -403,13 +424,10 @@ class _ReportWasteScreenState extends State<ReportWasteScreen> {
                   ],
                 ),
                 const SizedBox(height: 16),
-                Container(
+                EcoLayeredCard(
+                  gradient: AppGradients.mintHeroSurface,
+                  borderRadius: AppRadii.lg,
                   padding: const EdgeInsets.all(14),
-                  decoration: BoxDecoration(
-                    color: AppColors.scaffoldBackground,
-                    borderRadius: BorderRadius.circular(16),
-                    border: Border.all(color: AppColors.subtleDivider),
-                  ),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
@@ -459,20 +477,7 @@ class _ReportWasteScreenState extends State<ReportWasteScreen> {
                             Navigator.of(context).maybePop();
                             widget.onViewReports!();
                           },
-                          style: OutlinedButton.styleFrom(
-                            foregroundColor: AppColors.deepForest,
-                            side: const BorderSide(
-                              color: AppColors.softMintBorder,
-                            ),
-                            padding: const EdgeInsets.symmetric(vertical: 14),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(14),
-                            ),
-                          ),
-                          child: const Text(
-                            'View Reports',
-                            style: TextStyle(fontWeight: FontWeight.w700),
-                          ),
+                          child: const Text('View Reports'),
                         ),
                       ),
                       const SizedBox(width: 12),
@@ -480,17 +485,7 @@ class _ReportWasteScreenState extends State<ReportWasteScreen> {
                     Expanded(
                       child: FilledButton(
                         onPressed: () => Navigator.of(sheetContext).pop(),
-                        style: FilledButton.styleFrom(
-                          backgroundColor: AppColors.primaryGreen,
-                          padding: const EdgeInsets.symmetric(vertical: 14),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(14),
-                          ),
-                        ),
-                        child: const Text(
-                          'Done',
-                          style: TextStyle(fontWeight: FontWeight.w700),
-                        ),
+                        child: const Text('Done'),
                       ),
                     ),
                   ],
@@ -506,25 +501,31 @@ class _ReportWasteScreenState extends State<ReportWasteScreen> {
   @override
   Widget build(BuildContext context) {
     final draft = _currentDraft;
+    final disableAnimations = MediaQuery.disableAnimationsOf(context);
+    final completedSteps =
+        (draft.photo != null ? 1 : 0) + (draft.coordinates != null ? 1 : 0);
 
     return Scaffold(
       backgroundColor: AppColors.scaffoldBackground,
       appBar: AppBar(
-        backgroundColor: Colors.white,
+        backgroundColor: AppColors.glassWhite,
         surfaceTintColor: Colors.transparent,
         elevation: 0,
         leading: Padding(
           padding: const EdgeInsets.all(8),
-          child: Material(
-            color: AppColors.scaffoldBackground,
-            borderRadius: BorderRadius.circular(12),
-            child: InkWell(
+          child: EcoPressScale(
+            listenOnly: true,
+            child: Material(
+              color: AppColors.mintSurface,
               borderRadius: BorderRadius.circular(12),
-              onTap: () => Navigator.of(context).maybePop(),
-              child: const Icon(
-                Icons.arrow_back_rounded,
-                color: AppColors.textPrimary,
-                size: 20,
+              child: InkWell(
+                borderRadius: BorderRadius.circular(12),
+                onTap: () => Navigator.of(context).maybePop(),
+                child: const Icon(
+                  Icons.arrow_back_rounded,
+                  color: AppColors.deepForest,
+                  size: 20,
+                ),
               ),
             ),
           ),
@@ -536,9 +537,9 @@ class _ReportWasteScreenState extends State<ReportWasteScreen> {
               'Report Waste',
               style: TextStyle(
                 fontSize: 18,
-                fontWeight: FontWeight.w700,
-                letterSpacing: -0.3,
-                color: AppColors.textPrimary,
+                fontWeight: FontWeight.w800,
+                letterSpacing: -0.35,
+                color: AppColors.deepForest,
               ),
             ),
             Text(
@@ -554,145 +555,194 @@ class _ReportWasteScreenState extends State<ReportWasteScreen> {
         actions: [
           Padding(
             padding: const EdgeInsets.only(right: 16),
-            child: Container(
+            child: EcoGlassSurface(
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-              decoration: BoxDecoration(
-                color: draft.isReadyToSubmit
-                    ? AppColors.mintSurface
-                    : AppColors.scaffoldBackground,
-                borderRadius: BorderRadius.circular(999),
-                border: Border.all(
-                  color: draft.isReadyToSubmit
-                      ? AppColors.softMintBorder
-                      : AppColors.subtleDivider,
-                ),
-              ),
-              child: Text(
-                draft.isReadyToSubmit ? 'Ready' : 'Draft',
-                style: TextStyle(
-                  fontSize: 11.5,
-                  fontWeight: FontWeight.w700,
-                  color: draft.isReadyToSubmit
-                      ? AppColors.deepForest
-                      : AppColors.textMuted,
-                ),
+              tintColor: draft.isReadyToSubmit
+                  ? AppColors.mintSurface
+                  : AppColors.scaffoldBackground,
+              borderColor: draft.isReadyToSubmit
+                  ? AppColors.softMintBorder
+                  : AppColors.subtleDivider,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    width: 6,
+                    height: 6,
+                    decoration: BoxDecoration(
+                      color: draft.isReadyToSubmit
+                          ? AppColors.primaryGreen
+                          : AppColors.textMuted,
+                      shape: BoxShape.circle,
+                    ),
+                  ),
+                  const SizedBox(width: 5),
+                  Text(
+                    draft.isReadyToSubmit ? 'Ready' : 'Draft',
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w700,
+                      color: draft.isReadyToSubmit
+                          ? AppColors.deepForest
+                          : AppColors.textMuted,
+                    ),
+                  ),
+                ],
               ),
             ),
           ),
         ],
-        bottom: const PreferredSize(
-          preferredSize: Size.fromHeight(1),
-          child: Divider(height: 1, color: AppColors.subtleDivider),
-        ),
-      ),
-      body: SafeArea(
-        child: LayoutBuilder(
-          builder: (context, constraints) {
-            final horizontalPadding = constraints.maxWidth >= 600 ? 28.0 : 20.0;
-            final isWideLayout = constraints.maxWidth >= 840;
-
-            final photoCard = PhotoEvidenceCard(
-              photo: _attachedPhoto,
-              isProcessing: _isProcessingPhoto,
-              errorMessage: _photoErrorMessage,
-              onOpenSettings: _isPhotoPermissionDenied
-                  ? () => _cameraService.openAppSettings()
-                  : null,
-              onCaptureCamera: () => _handlePickPhoto(PhotoSource.camera),
-              onUploadGallery: () => _handlePickPhoto(PhotoSource.gallery),
-              onClearPhoto: _handleClearPhoto,
-            );
-
-            final categoryCard = WasteCategorySelector(
-              selectedCategory: _selectedCategory,
-              onCategorySelected: (category) {
-                setState(() {
-                  _selectedCategory = category;
-                });
-              },
-            );
-
-            final locationCard = LocationCaptureCard(
-              coordinates: _coordinates,
-              isLoading: _isFetchingLocation,
-              isResolvingAddress: _isResolvingAddress,
-              errorMessage: _locationErrorMessage,
-              isPermanentlyDenied:
-                  _locationStatus == LocationStatus.permissionDeniedForever,
-              onOpenSettings: _openSettingsForStatus(_locationStatus),
-              settingsActionLabel: _settingsLabelForStatus(_locationStatus),
-              onCaptureLocation: _handleCaptureLocation,
-            );
-
-            final descriptionCard = ReportDescriptionCard(
-              controller: _descriptionController,
-            );
-
-            final submitButton = SubmitReportButton(
-              isReady: draft.isReadyToSubmit,
-              isSubmitting: _isSubmitting,
-              onPressed: _handleSubmitReport,
-            );
-
-            return Center(
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 1080),
-                child: SingleChildScrollView(
-                  padding: EdgeInsets.fromLTRB(
-                    horizontalPadding,
-                    20,
-                    horizontalPadding,
-                    32,
-                  ),
-                  child: isWideLayout
-                      ? Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Expanded(
-                              flex: 6,
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.stretch,
-                                children: [
-                                  photoCard,
-                                  const SizedBox(height: 16),
-                                  locationCard,
-                                ],
-                              ),
-                            ),
-                            const SizedBox(width: 18),
-                            Expanded(
-                              flex: 5,
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.stretch,
-                                children: [
-                                  categoryCard,
-                                  const SizedBox(height: 16),
-                                  descriptionCard,
-                                  const SizedBox(height: 20),
-                                  submitButton,
-                                ],
-                              ),
-                            ),
-                          ],
-                        )
-                      : Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            photoCard,
-                            const SizedBox(height: 16),
-                            categoryCard,
-                            const SizedBox(height: 16),
-                            locationCard,
-                            const SizedBox(height: 16),
-                            descriptionCard,
-                            const SizedBox(height: 22),
-                            submitButton,
-                          ],
-                        ),
+        bottom: PreferredSize(
+          preferredSize: const Size.fromHeight(4),
+          child: Container(
+            height: 4,
+            color: AppColors.subtleDivider.withValues(alpha: 0.6),
+            alignment: Alignment.centerLeft,
+            child: AnimatedFractionallySizedBox(
+              duration: disableAnimations ? Duration.zero : AppMotion.medium,
+              curve: AppMotion.standardCurve,
+              widthFactor: completedSteps / 2.0,
+              child: Container(
+                decoration: const BoxDecoration(
+                  gradient: AppGradients.emeraldCta,
                 ),
               ),
-            );
-          },
+            ),
+          ),
+        ),
+      ),
+      body: DecoratedBox(
+        decoration: const BoxDecoration(
+          gradient: AppGradients.screenBackdrop,
+        ),
+        child: SafeArea(
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final horizontalPadding =
+                  constraints.maxWidth >= 600 ? 28.0 : 20.0;
+              final isWideLayout = constraints.maxWidth >= 840;
+
+              final photoCard = EcoEntranceTransition(
+                order: 0,
+                child: PhotoEvidenceCard(
+                  photo: _attachedPhoto,
+                  isProcessing: _isProcessingPhoto,
+                  errorMessage: _photoErrorMessage,
+                  onOpenSettings: _isPhotoPermissionDenied
+                      ? () => _cameraService.openAppSettings()
+                      : null,
+                  onCaptureCamera: () => _handlePickPhoto(PhotoSource.camera),
+                  onUploadGallery: () => _handlePickPhoto(PhotoSource.gallery),
+                  onClearPhoto: _handleClearPhoto,
+                ),
+              );
+
+              final categoryCard = EcoEntranceTransition(
+                order: 1,
+                child: WasteCategorySelector(
+                  selectedCategory: _selectedCategory,
+                  onCategorySelected: (category) {
+                    setState(() {
+                      _selectedCategory = category;
+                    });
+                  },
+                ),
+              );
+
+              final locationCard = EcoEntranceTransition(
+                order: 2,
+                child: LocationCaptureCard(
+                  coordinates: _coordinates,
+                  isLoading: _isFetchingLocation,
+                  isResolvingAddress: _isResolvingAddress,
+                  errorMessage: _locationErrorMessage,
+                  isPermanentlyDenied:
+                      _locationStatus == LocationStatus.permissionDeniedForever,
+                  onOpenSettings: _openSettingsForStatus(_locationStatus),
+                  settingsActionLabel: _settingsLabelForStatus(_locationStatus),
+                  onCaptureLocation: _handleCaptureLocation,
+                  mapTileProvider: widget.mapTileProvider,
+                ),
+              );
+
+              final descriptionCard = EcoEntranceTransition(
+                order: 3,
+                child: ReportDescriptionCard(
+                  controller: _descriptionController,
+                ),
+              );
+
+              final submitButton = EcoEntranceTransition(
+                order: 4,
+                child: SubmitReportButton(
+                  isReady: draft.isReadyToSubmit,
+                  isSubmitting: _isSubmitting,
+                  onPressed: _handleSubmitReport,
+                ),
+              );
+
+              return Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 1080),
+                  child: SingleChildScrollView(
+                    padding: EdgeInsets.fromLTRB(
+                      horizontalPadding,
+                      18,
+                      horizontalPadding,
+                      32,
+                    ),
+                    child: isWideLayout
+                        ? Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Expanded(
+                                flex: 6,
+                                child: Column(
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.stretch,
+                                  children: [
+                                    photoCard,
+                                    const SizedBox(height: 16),
+                                    locationCard,
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(width: 18),
+                              Expanded(
+                                flex: 5,
+                                child: Column(
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.stretch,
+                                  children: [
+                                    categoryCard,
+                                    const SizedBox(height: 16),
+                                    descriptionCard,
+                                    const SizedBox(height: 20),
+                                    submitButton,
+                                  ],
+                                ),
+                              ),
+                            ],
+                          )
+                        : Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              photoCard,
+                              const SizedBox(height: 16),
+                              categoryCard,
+                              const SizedBox(height: 16),
+                              locationCard,
+                              const SizedBox(height: 16),
+                              descriptionCard,
+                              const SizedBox(height: 22),
+                              submitButton,
+                            ],
+                          ),
+                  ),
+                ),
+              );
+            },
+          ),
         ),
       ),
     );

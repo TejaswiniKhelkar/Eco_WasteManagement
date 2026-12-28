@@ -2,8 +2,9 @@ import 'package:flutter/material.dart';
 
 import '../../models/report_waste_models.dart';
 import '../../theme/app_theme.dart';
+import '../design_system/design_system.dart';
 
-/// Reusable card for capturing a camera photo, selecting from gallery,
+/// Layered 3D card for capturing a camera photo, uploading from gallery,
 /// previewing compressed evidence, and handling permission errors.
 class PhotoEvidenceCard extends StatelessWidget {
   const PhotoEvidenceCard({
@@ -28,20 +29,50 @@ class PhotoEvidenceCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final textTheme = Theme.of(context).textTheme;
+    final disableAnimations = MediaQuery.disableAnimationsOf(context);
+    final isAttachedOrBusy = photo != null || isProcessing;
 
-    return Container(
-      padding: const EdgeInsets.all(18),
-      decoration: BoxDecoration(
-        color: AppColors.cardSurface,
-        borderRadius: BorderRadius.circular(22),
-        border: Border.all(color: AppColors.subtleDivider),
-        boxShadow: AppColors.cardShadow,
-      ),
+    return EcoLayeredCard(
+      borderRadius: AppRadii.xl,
+      shadows: AppShadows.layeredCard,
+      padding: const EdgeInsets.all(16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
+              Container(
+                width: 40,
+                height: 40,
+                decoration: BoxDecoration(
+                  gradient: isAttachedOrBusy
+                      ? AppGradients.forestBadge3d
+                      : const LinearGradient(
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
+                          colors: [Colors.white, AppColors.mintSurface],
+                        ),
+                  borderRadius: BorderRadius.circular(AppRadii.sm),
+                  border: Border.all(
+                    color: isAttachedOrBusy
+                        ? AppColors.emeraldGlow.withValues(alpha: 0.45)
+                        : AppColors.softMintBorder,
+                  ),
+                  boxShadow: [
+                    BoxShadow(
+                      color: AppColors.primaryGreen.withValues(alpha: 0.14),
+                      blurRadius: 10,
+                      offset: const Offset(0, 4),
+                    ),
+                  ],
+                ),
+                child: Icon(
+                  Icons.camera_enhance_rounded,
+                  size: 20,
+                  color: isAttachedOrBusy ? Colors.white : AppColors.primaryGreen,
+                ),
+              ),
+              const SizedBox(width: 12),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -58,19 +89,14 @@ class PhotoEvidenceCard extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: 8),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
-                decoration: BoxDecoration(
-                  color: photo != null || isProcessing
-                      ? AppColors.mintSurface
-                      : AppColors.scaffoldBackground,
-                  borderRadius: BorderRadius.circular(999),
-                  border: Border.all(
-                    color: photo != null || isProcessing
-                        ? AppColors.softMintBorder
-                        : AppColors.subtleDivider,
-                  ),
-                ),
+              EcoGlassSurface(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                tintColor: isAttachedOrBusy
+                    ? AppColors.mintSurface
+                    : AppColors.scaffoldBackground,
+                borderColor: isAttachedOrBusy
+                    ? AppColors.softMintBorder
+                    : AppColors.subtleDivider,
                 child: Text(
                   isProcessing
                       ? 'Processing...'
@@ -80,7 +106,7 @@ class PhotoEvidenceCard extends StatelessWidget {
                   style: TextStyle(
                     fontSize: 11,
                     fontWeight: FontWeight.w700,
-                    color: photo != null || isProcessing
+                    color: isAttachedOrBusy
                         ? AppColors.deepForest
                         : AppColors.textMuted,
                   ),
@@ -88,19 +114,27 @@ class PhotoEvidenceCard extends StatelessWidget {
               ),
             ],
           ),
-          const SizedBox(height: 14),
-          if (isProcessing)
-            const _ProcessingPhotoBox()
-          else if (photo == null)
-            _EmptyPhotoDropzone(onTap: onCaptureCamera)
-          else
-            _AttachedPhotoPreview(
-              photo: photo!,
-              onRetake: photo!.source == PhotoSource.camera
-                  ? onCaptureCamera
-                  : onUploadGallery,
-              onClear: onClearPhoto,
-            ),
+          const SizedBox(height: 12),
+          AnimatedSwitcher(
+            duration: disableAnimations ? Duration.zero : AppMotion.medium,
+            switchInCurve: AppMotion.standardCurve,
+            switchOutCurve: AppMotion.standardCurve,
+            child: isProcessing
+                ? const _ProcessingPhotoBox(key: ValueKey<String>('processing'))
+                : photo == null
+                    ? _EmptyPhotoDropzone(
+                        key: const ValueKey<String>('empty'),
+                        onTap: onCaptureCamera,
+                      )
+                    : _AttachedPhotoPreview(
+                        key: ValueKey<String>('attached_${photo!.fileName}'),
+                        photo: photo!,
+                        onRetake: photo!.source == PhotoSource.camera
+                            ? onCaptureCamera
+                            : onUploadGallery,
+                        onClear: onClearPhoto,
+                      ),
+          ),
           if (errorMessage != null && !isProcessing) ...[
             const SizedBox(height: 12),
             _PhotoErrorBanner(
@@ -111,18 +145,20 @@ class PhotoEvidenceCard extends StatelessWidget {
           const SizedBox(height: 14),
           LayoutBuilder(
             builder: (context, constraints) {
-              final stackButtons = constraints.maxWidth < 290;
+              final stackButtons = constraints.maxWidth < 300;
 
-              final cameraButton = _SourceActionButton(
+              final cameraCard = _SourceActionCard(
                 icon: Icons.photo_camera_rounded,
                 label: 'Capture Photo',
+                subtitle: 'Use device camera',
                 isPrimaryTint: true,
                 isDisabled: isProcessing,
                 onTap: onCaptureCamera,
               );
-              final galleryButton = _SourceActionButton(
+              final galleryCard = _SourceActionCard(
                 icon: Icons.photo_library_outlined,
                 label: 'Upload Gallery',
+                subtitle: 'Choose saved photo',
                 isPrimaryTint: false,
                 isDisabled: isProcessing,
                 onTap: onUploadGallery,
@@ -132,18 +168,18 @@ class PhotoEvidenceCard extends StatelessWidget {
                 return Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    cameraButton,
+                    cameraCard,
                     const SizedBox(height: 10),
-                    galleryButton,
+                    galleryCard,
                   ],
                 );
               }
 
               return Row(
                 children: [
-                  Expanded(child: cameraButton),
+                  Expanded(child: cameraCard),
                   const SizedBox(width: 12),
-                  Expanded(child: galleryButton),
+                  Expanded(child: galleryCard),
                 ],
               );
             },
@@ -155,7 +191,7 @@ class PhotoEvidenceCard extends StatelessWidget {
 }
 
 class _ProcessingPhotoBox extends StatelessWidget {
-  const _ProcessingPhotoBox();
+  const _ProcessingPhotoBox({super.key});
 
   @override
   Widget build(BuildContext context) {
@@ -163,18 +199,18 @@ class _ProcessingPhotoBox extends StatelessWidget {
       width: double.infinity,
       padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 34),
       decoration: BoxDecoration(
-        color: AppColors.mintSurface.withValues(alpha: 0.55),
-        borderRadius: BorderRadius.circular(18),
+        gradient: AppGradients.mintHeroSurface,
+        borderRadius: BorderRadius.circular(AppRadii.lg),
         border: Border.all(color: AppColors.softMintBorder),
       ),
       child: const Column(
         mainAxisSize: MainAxisSize.min,
         children: [
           SizedBox(
-            width: 28,
-            height: 28,
+            width: 30,
+            height: 30,
             child: CircularProgressIndicator(
-              strokeWidth: 2.6,
+              strokeWidth: 2.8,
               color: AppColors.primaryGreen,
             ),
           ),
@@ -183,7 +219,7 @@ class _ProcessingPhotoBox extends StatelessWidget {
             'Optimizing photo size...',
             style: TextStyle(
               fontSize: 13.5,
-              fontWeight: FontWeight.w600,
+              fontWeight: FontWeight.w700,
               color: AppColors.deepForest,
             ),
           ),
@@ -194,64 +230,87 @@ class _ProcessingPhotoBox extends StatelessWidget {
 }
 
 class _EmptyPhotoDropzone extends StatelessWidget {
-  const _EmptyPhotoDropzone({required this.onTap});
+  const _EmptyPhotoDropzone({
+    super.key,
+    required this.onTap,
+  });
 
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    return Material(
-      color: AppColors.scaffoldBackground,
-      borderRadius: BorderRadius.circular(18),
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(18),
-        child: Container(
-          width: double.infinity,
-          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 26),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(18),
-            border: Border.all(
-              color: AppColors.softMintBorder,
-              width: 1.4,
-            ),
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(
-                width: 54,
-                height: 54,
-                decoration: BoxDecoration(
-                  color: AppColors.mintSurface,
-                  borderRadius: BorderRadius.circular(16),
-                ),
-                child: const Icon(
-                  Icons.add_a_photo_outlined,
-                  color: AppColors.primaryGreen,
-                  size: 26,
-                ),
-              ),
-              const SizedBox(height: 12),
-              const Text(
-                'No photo selected yet',
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  fontSize: 14.5,
-                  fontWeight: FontWeight.w700,
-                  color: AppColors.textPrimary,
-                ),
-              ),
-              const SizedBox(height: 4),
-              const Text(
-                'Take a photo with your camera or choose an existing image from gallery.',
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  fontSize: 12.5,
-                  color: AppColors.textSecondary,
-                ),
-              ),
+    return EcoPressScale(
+      listenOnly: true,
+      child: Container(
+        decoration: BoxDecoration(
+          gradient: const LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [
+              AppColors.mintGlow,
+              Color(0xFFE7F6EE),
             ],
+          ),
+          borderRadius: BorderRadius.circular(AppRadii.lg),
+          border: Border.all(
+            color: AppColors.softMintBorder,
+            width: 1.4,
+          ),
+        ),
+        child: Material(
+          color: Colors.transparent,
+          borderRadius: BorderRadius.circular(AppRadii.lg),
+          child: InkWell(
+            onTap: onTap,
+            borderRadius: BorderRadius.circular(AppRadii.lg),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    width: 46,
+                    height: 46,
+                    decoration: BoxDecoration(
+                      gradient: AppGradients.forestBadge3d,
+                      borderRadius: BorderRadius.circular(14),
+                      boxShadow: [
+                        BoxShadow(
+                          color: AppColors.deepForest.withValues(alpha: 0.22),
+                          blurRadius: 12,
+                          offset: const Offset(0, 5),
+                        ),
+                      ],
+                    ),
+                    child: const Icon(
+                      Icons.add_a_photo_outlined,
+                      color: Colors.white,
+                      size: 22,
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  const Text(
+                    'No photo selected yet',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w700,
+                      color: AppColors.textPrimary,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  const Text(
+                    'Take a photo with your camera or choose an existing image from gallery.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      color: AppColors.textSecondary,
+                      height: 1.38,
+                    ),
+                  ),
+                ],
+              ),
+            ),
           ),
         ),
       ),
@@ -261,6 +320,7 @@ class _EmptyPhotoDropzone extends StatelessWidget {
 
 class _AttachedPhotoPreview extends StatelessWidget {
   const _AttachedPhotoPreview({
+    super.key,
     required this.photo,
     required this.onRetake,
     required this.onClear,
@@ -276,16 +336,19 @@ class _AttachedPhotoPreview extends StatelessWidget {
       width: double.infinity,
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        gradient: const LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [
-            Color(0xFFE9F7EF),
-            Color(0xFFF6FCF8),
-          ],
+        gradient: AppGradients.mintHeroSurface,
+        borderRadius: BorderRadius.circular(AppRadii.lg),
+        border: Border.all(
+          color: AppColors.primaryGreen.withValues(alpha: 0.45),
+          width: 1.3,
         ),
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: AppColors.primaryGreen.withValues(alpha: 0.4)),
+        boxShadow: [
+          BoxShadow(
+            color: AppColors.primaryGreen.withValues(alpha: 0.10),
+            blurRadius: 14,
+            offset: const Offset(0, 6),
+          ),
+        ],
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -295,12 +358,12 @@ class _AttachedPhotoPreview extends StatelessWidget {
               Flexible(
                 child: Container(
                   padding: const EdgeInsets.symmetric(
-                    horizontal: 9,
-                    vertical: 4,
+                    horizontal: 10,
+                    vertical: 5,
                   ),
                   decoration: BoxDecoration(
-                    color: AppColors.primaryGreen,
-                    borderRadius: BorderRadius.circular(999),
+                    gradient: AppGradients.emeraldCta,
+                    borderRadius: BorderRadius.circular(AppRadii.pill),
                   ),
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
@@ -363,14 +426,30 @@ class _AttachedPhotoPreview extends StatelessWidget {
           ),
           const SizedBox(height: 12),
           if (photo.hasPreviewBytes) ...[
-            ClipRRect(
-              borderRadius: BorderRadius.circular(14),
-              child: Image.memory(
-                photo.previewBytes!,
-                width: double.infinity,
-                height: 176,
-                fit: BoxFit.cover,
-                errorBuilder: (_, _, _) => _MetadataPreviewTile(photo: photo),
+            DecoratedBox(
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(15),
+                border: Border.all(
+                  color: Colors.white.withValues(alpha: 0.9),
+                  width: 1.5,
+                ),
+                boxShadow: [
+                  BoxShadow(
+                    color: AppColors.deepForest.withValues(alpha: 0.14),
+                    blurRadius: 12,
+                    offset: const Offset(0, 6),
+                  ),
+                ],
+              ),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(14),
+                child: Image.memory(
+                  photo.previewBytes!,
+                  width: double.infinity,
+                  height: 180,
+                  fit: BoxFit.cover,
+                  errorBuilder: (_, _, _) => _MetadataPreviewTile(photo: photo),
+                ),
               ),
             ),
             const SizedBox(height: 10),
@@ -516,10 +595,11 @@ class _PhotoErrorBanner extends StatelessWidget {
   }
 }
 
-class _SourceActionButton extends StatelessWidget {
-  const _SourceActionButton({
+class _SourceActionCard extends StatelessWidget {
+  const _SourceActionCard({
     required this.icon,
     required this.label,
+    required this.subtitle,
     required this.isPrimaryTint,
     required this.isDisabled,
     required this.onTap,
@@ -527,58 +607,129 @@ class _SourceActionButton extends StatelessWidget {
 
   final IconData icon;
   final String label;
+  final String subtitle;
   final bool isPrimaryTint;
   final bool isDisabled;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    return Material(
-      color: isPrimaryTint ? AppColors.mintSurface : Colors.white,
-      borderRadius: BorderRadius.circular(14),
-      child: InkWell(
-        onTap: isDisabled ? null : onTap,
-        borderRadius: BorderRadius.circular(14),
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(
-              color: isPrimaryTint
-                  ? AppColors.softMintBorder
-                  : AppColors.subtleDivider,
-            ),
+    final radius = BorderRadius.circular(AppRadii.md);
+
+    return EcoPressScale(
+      listenOnly: true,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          borderRadius: radius,
+          gradient: isPrimaryTint
+              ? AppGradients.mintHeroSurface
+              : AppGradients.layeredSurface,
+          border: Border.all(
+            color: isPrimaryTint
+                ? AppColors.softMintBorder
+                : AppColors.subtleDivider,
+            width: 1.15,
           ),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Icon(
-                icon,
-                size: 18,
-                color: isDisabled
-                    ? AppColors.textMuted
-                    : isPrimaryTint
-                        ? AppColors.deepForest
-                        : AppColors.primaryGreen,
+          boxShadow: isDisabled
+              ? const []
+              : [
+                  BoxShadow(
+                    color: AppColors.deepForest.withValues(alpha: 0.07),
+                    blurRadius: 12,
+                    offset: const Offset(0, 5),
+                  ),
+                ],
+        ),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(AppRadii.md - 1),
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              border: Border(
+                bottom: BorderSide(
+                  color: isPrimaryTint
+                      ? const Color(0xFFC0E5CE)
+                      : AppColors.subtleDivider,
+                  width: 2.5,
+                ),
               ),
-              const SizedBox(width: 7),
-              Flexible(
-                child: Text(
-                  label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 13.5,
-                    fontWeight: FontWeight.w600,
-                    color: isDisabled
-                        ? AppColors.textMuted
-                        : isPrimaryTint
-                            ? AppColors.deepForest
-                            : AppColors.textPrimary,
+            ),
+            child: Material(
+              color: Colors.transparent,
+              child: InkWell(
+                onTap: isDisabled ? null : onTap,
+                borderRadius: radius,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 12,
+                  ),
+                  child: Row(
+                    children: [
+                      Container(
+                        width: 36,
+                        height: 36,
+                        decoration: BoxDecoration(
+                          gradient: isPrimaryTint && !isDisabled
+                              ? AppGradients.forestBadge3d
+                              : null,
+                          color: isDisabled
+                              ? AppColors.scaffoldBackground
+                              : isPrimaryTint
+                                  ? null
+                                  : AppColors.mintSurface,
+                          borderRadius: BorderRadius.circular(11),
+                          border: Border.all(
+                            color: isPrimaryTint
+                                ? Colors.white.withValues(alpha: 0.45)
+                                : AppColors.softMintBorder,
+                          ),
+                        ),
+                        child: Icon(
+                          icon,
+                          size: 18,
+                          color: isDisabled
+                              ? AppColors.textMuted
+                              : isPrimaryTint
+                                  ? Colors.white
+                                  : AppColors.primaryGreen,
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              label,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w700,
+                                color: isDisabled
+                                    ? AppColors.textMuted
+                                    : AppColors.deepForest,
+                              ),
+                            ),
+                            const SizedBox(height: 1),
+                            Text(
+                              subtitle,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 11,
+                                color: AppColors.textMuted,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
                   ),
                 ),
               ),
-            ],
+            ),
           ),
         ),
       ),

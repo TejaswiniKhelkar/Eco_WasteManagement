@@ -154,11 +154,16 @@ void main() {
       ),
     );
 
-    // GPS & reverse-geocoded readable address are captured automatically on open.
+    // GPS & reverse-geocoded readable address + mini map preview & confirmation.
     await tester.pumpAndSettle();
     expect(find.text('12.971599'), findsOneWidget);
     expect(find.text('77.594566'), findsOneWidget);
     expect(find.text('42 Oakwood Ave, Greenwood, 560001'), findsOneWidget);
+    expect(find.text('Mini Map Preview'), findsOneWidget);
+    expect(
+      find.text('Location confirmed for waste report pin'),
+      findsOneWidget,
+    );
     expect(find.text('Refresh GPS Location'), findsOneWidget);
 
     // Validation blocks incomplete submission without a photo.
@@ -303,5 +308,34 @@ void main() {
     await tester.tap(find.text('Refresh GPS Location'));
     await tester.pumpAndSettle();
     expect(find.text('Location Settings'), findsWidgets);
+  });
+
+  testWidgets('ReportWasteScreen respects reduced-motion accessibility setting',
+      (WidgetTester tester) async {
+    await tester.binding.setSurfaceSize(const Size(390, 844));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    final locationService = _FakeLocationService(
+      const LocationFetchResult.success(
+        GpsCoordinates(latitude: 12.971599, longitude: 77.594566),
+      ),
+    );
+
+    await tester.pumpWidget(
+      MediaQuery(
+        data: const MediaQueryData(disableAnimations: true),
+        child: MaterialApp(
+          theme: AppTheme.light(),
+          home: ReportWasteScreen(
+            locationService: locationService,
+          ),
+        ),
+      ),
+    );
+
+    await tester.pumpAndSettle();
+    expect(find.text('Mini Map Preview'), findsOneWidget);
+    expect(find.text('Plastic'), findsOneWidget);
+    expect(find.text('Submit Report'), findsOneWidget);
   });
 }

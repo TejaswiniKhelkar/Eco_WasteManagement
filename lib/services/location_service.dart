@@ -88,6 +88,14 @@ class GeolocatorLocationService implements LocationService {
         );
       }
 
+      if (permission == LocationPermission.unableToDetermine) {
+        return const LocationFetchResult.failure(
+          status: LocationStatus.permissionDenied,
+          message:
+              'Location permission status could not be determined. Please allow location access to continue.',
+        );
+      }
+
       final position = await Geolocator.getCurrentPosition(
         locationSettings: const LocationSettings(
           accuracy: LocationAccuracy.high,
@@ -95,9 +103,22 @@ class GeolocatorLocationService implements LocationService {
         ),
       );
 
-      final roundedAccuracy = position.accuracy.isFinite
-          ? position.accuracy.round()
-          : null;
+      if (!position.latitude.isFinite ||
+          !position.longitude.isFinite ||
+          position.latitude < -90 ||
+          position.latitude > 90 ||
+          position.longitude < -180 ||
+          position.longitude > 180) {
+        return const LocationFetchResult.failure(
+          status: LocationStatus.error,
+          message: 'Received invalid GPS coordinates. Please try again.',
+        );
+      }
+
+      final roundedAccuracy =
+          position.accuracy.isFinite && position.accuracy >= 0
+              ? position.accuracy.round()
+              : null;
 
       return LocationFetchResult.success(
         GpsCoordinates(

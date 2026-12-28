@@ -104,6 +104,14 @@ class GpsCoordinates {
   final String? areaLabel;
   final int? accuracyMeters;
 
+  bool get isValid =>
+      latitude.isFinite &&
+      longitude.isFinite &&
+      latitude >= -90 &&
+      latitude <= 90 &&
+      longitude >= -180 &&
+      longitude <= 180;
+
   String get formattedLatitude => latitude.toStringAsFixed(6);
   String get formattedLongitude => longitude.toStringAsFixed(6);
 
@@ -150,7 +158,9 @@ class WasteReportDraft {
   final GpsCoordinates? coordinates;
   final String description;
 
-  bool get isReadyToSubmit => photo != null && coordinates != null;
+  bool get hasValidCoordinates => coordinates != null && coordinates!.isValid;
+
+  bool get isReadyToSubmit => photo != null && hasValidCoordinates;
 
   Map<String, dynamic> toJson() => {
         'category': category.apiKey,
