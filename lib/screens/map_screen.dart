@@ -6,14 +6,19 @@ import 'package:latlong2/latlong.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../config/supabase_config.dart';
+import '../models/map_cluster_models.dart';
+import '../models/map_heatmap_models.dart';
 import '../models/map_viewport_models.dart';
 import '../models/report_waste_models.dart';
 import '../models/waste_report.dart';
 import '../services/location_service.dart';
+import '../services/map_heatmap_service.dart';
 import '../services/map_incident_service.dart';
 import '../services/waste_report_service.dart';
 import '../theme/app_theme.dart';
 import '../utils/waste_report_styles.dart';
+import '../widgets/map/cluster_incident_list_sheet.dart';
+import '../widgets/map/incident_cluster_marker.dart';
 import '../widgets/map/map_layer_controls.dart';
 import '../widgets/map/map_legend_sheet.dart';
 import '../widgets/map/map_status_filter_sheet.dart';
@@ -31,25 +36,37 @@ class MapScreen extends StatefulWidget {
     this.locationService = const GeolocatorLocationService(),
     this.reportService,
     this.mapIncidentService,
+    this.mapHeatmapService,
     this.tileProvider,
     this.focusedReport,
     this.satelliteTileUrlTemplate,
     this.satelliteAttribution,
     this.viewportPageLimit = 200,
+    this.heatmapCellLimit = 150,
     this.viewportDebounceDuration = const Duration(milliseconds: 350),
+    this.initialClusteringEnabled = true,
+    this.clusterRadiusPixels = IncidentClusteringEngine.defaultClusterRadiusPixels,
+    this.initialZoom = _defaultZoomValue,
   });
+
+  static const double _defaultZoomValue = 14.5;
 
   /// Controls whether GPS fetching starts automatically when embedded in tabs.
   final bool isActive;
   final LocationService locationService;
   final WasteReportService? reportService;
   final MapIncidentService? mapIncidentService;
+  final MapHeatmapService? mapHeatmapService;
   final TileProvider? tileProvider;
   final WasteReport? focusedReport;
   final String? satelliteTileUrlTemplate;
   final String? satelliteAttribution;
   final int viewportPageLimit;
+  final int heatmapCellLimit;
   final Duration viewportDebounceDuration;
+  final bool initialClusteringEnabled;
+  final double clusterRadiusPixels;
+  final double initialZoom;
 
   @override
   State<MapScreen> createState() => _MapScreenState();
@@ -57,17 +74,19 @@ class MapScreen extends StatefulWidget {
 
 class _MapScreenState extends State<MapScreen> {
   static const LatLng _defaultCenter = LatLng(12.971599, 77.594566);
-  static const double _defaultZoom = 14.5;
 
   final MapController _mapController = MapController();
   final StreamController<void> _tileResetController =
       StreamController<void>.broadcast();
   late final WasteReportService _reportService;
   late final MapIncidentService _mapIncidentService;
+  late final MapHeatmapService _mapHeatmapService;
   late final TileProvider _tileProvider;
 
   Timer? _viewportDebounceTimer;
   MapBoundingBox? _lastFetchedBounds;
+  double? _lastHeatmapZoom;
+  late double _currentZoom;
 
   GpsCoordinates? _coordinates;
   bool _isFetchingLocation = false;
@@ -77,11 +96,23 @@ class _MapScreenState extends State<MapScreen> {
   String? _locationError;
 
   List<WasteIncidentMarkerItem> _incidents = const [];
+  int _incidentsVersion = 0;
+  List<IncidentMapCluster> _clusters = const [];
+  ClusterCacheKey? _clusterCacheKey;
+  late bool _enableClustering;
   bool _hasMoreIncidents = false;
   int _loadedOffset = 0;
   bool _isLoadingIncidents = true;
   bool _isLoadingMoreIncidents = false;
   String? _incidentsError;
+
+  List<WasteHeatmapCell> _heatmapCells = const [];
+  double _heatmapMaxDensity = 0.0;
+  bool _showHeatmap = false;
+  bool _isLoadingHeatmap = false;
+  String? _heatmapError;
+  int _heatmapRequestSequence = 0;
+
   WasteCategory? _selectedCategory;
   MapStatusFilter _statusFilter = const MapStatusFilter.all();
   WasteReport? _selectedReport;
@@ -92,11 +123,17 @@ class _MapScreenState extends State<MapScreen> {
   @override
   void initState() {
     super.initState();
+    _currentZoom = widget.initialZoom;
+    _enableClustering = widget.initialClusteringEnabled;
     _reportService = widget.reportService ?? SampleWasteReportService();
     _mapIncidentService = widget.mapIncidentService ??
         ((SupabaseConfig.isConfigured && widget.reportService == null)
             ? SupabaseMapIncidentService(client: Supabase.instance.client)
             : LocalMapIncidentService(reportService: _reportService));
+    _mapHeatmapService = widget.mapHeatmapService ??
+        ((SupabaseConfig.isConfigured && widget.reportService == null)
+            ? SupabaseMapHeatmapService(client: Supabase.instance.client)
+            : LocalMapHeatmapService(reportService: _reportService));
     _tileProvider = widget.tileProvider ?? NetworkTileProvider();
     _reportService.changes.addListener(_onReportsChanged);
     _selectedReport = widget.focusedReport;
@@ -128,9 +165,13 @@ class _MapScreenState extends State<MapScreen> {
         _statusFilter = const MapStatusFilter.all();
         _selectedReport = newFocus;
         _userHasInteracted = false;
+        _currentZoom = 16.0;
       });
       _mapController.move(newFocus.latLng, 16.0);
       _loadViewportIncidents();
+      if (_showHeatmap) {
+        _loadHeatmapCells();
+      }
     }
   }
 
@@ -145,6 +186,9 @@ class _MapScreenState extends State<MapScreen> {
 
   void _onReportsChanged() {
     _loadViewportIncidents();
+    if (_showHeatmap) {
+      _loadHeatmapCells();
+    }
   }
 
   LatLng? get _currentLatLng {
@@ -197,16 +241,44 @@ class _MapScreenState extends State<MapScreen> {
 
   void _scheduleViewportRefresh() {
     final nextBounds = _currentBoundingBox();
-    if (!nextBounds.hasMeaningfulShiftFrom(_lastFetchedBounds)) {
+    final boundsMoved = nextBounds.hasMeaningfulShiftFrom(_lastFetchedBounds);
+    final zoomChangedForHeatmap = _showHeatmap &&
+        (_lastHeatmapZoom == null ||
+            (_currentZoom - _lastHeatmapZoom!).abs() >= 1.0);
+    if (!boundsMoved && !zoomChangedForHeatmap) {
       return;
     }
 
     _viewportDebounceTimer?.cancel();
     _viewportDebounceTimer = Timer(widget.viewportDebounceDuration, () {
-      if (mounted) {
-        _loadViewportIncidents(boundsOverride: _currentBoundingBox());
+      if (!mounted) return;
+      final settledBounds = _currentBoundingBox();
+      if (boundsMoved) {
+        _loadViewportIncidents(boundsOverride: settledBounds);
+      }
+      if (_showHeatmap && (boundsMoved || zoomChangedForHeatmap)) {
+        _loadHeatmapCells(boundsOverride: settledBounds);
       }
     });
+  }
+
+  void _rebuildClustersIfNeeded() {
+    final nextKey = ClusterCacheKey(
+      incidentsIdentityHash: _incidentsVersion,
+      zoomBucket: IncidentClusteringEngine.zoomBucketFor(_currentZoom),
+      enabled: _enableClustering,
+      radiusPixels: widget.clusterRadiusPixels,
+    );
+    if (_clusterCacheKey == nextKey) {
+      return;
+    }
+    _clusterCacheKey = nextKey;
+    _clusters = IncidentClusteringEngine.cluster(
+      _incidents,
+      zoom: _currentZoom,
+      enabled: _enableClustering,
+      clusterRadiusPixels: widget.clusterRadiusPixels,
+    );
   }
 
   Future<void> _loadViewportIncidents({
@@ -216,6 +288,7 @@ class _MapScreenState extends State<MapScreen> {
     _viewportDebounceTimer?.cancel();
     final requestId = ++_viewportRequestSequence;
     final targetBounds = boundsOverride ?? _currentBoundingBox();
+    _lastFetchedBounds = targetBounds;
     final nextOffset = loadNextPage ? _loadedOffset + widget.viewportPageLimit : 0;
 
     setState(() {
@@ -261,12 +334,14 @@ class _MapScreenState extends State<MapScreen> {
       setState(() {
         _lastFetchedBounds = targetBounds;
         _incidents = combined;
+        _incidentsVersion++;
         _hasMoreIncidents = result.hasMore;
         _loadedOffset = nextOffset;
         _isLoadingIncidents = false;
         _isLoadingMoreIncidents = false;
         _incidentsError = null;
         _selectedReport = refreshedSelected;
+        _rebuildClustersIfNeeded();
       });
     } catch (_) {
       if (!mounted || requestId != _viewportRequestSequence) return;
@@ -274,6 +349,56 @@ class _MapScreenState extends State<MapScreen> {
         _isLoadingIncidents = false;
         _isLoadingMoreIncidents = false;
         _incidentsError = 'Could not load waste reports. Tap retry.';
+      });
+    }
+  }
+
+  Future<void> _loadHeatmapCells({MapBoundingBox? boundsOverride}) async {
+    if (!_showHeatmap) return;
+
+    final requestId = ++_heatmapRequestSequence;
+    final targetBounds = boundsOverride ?? _currentBoundingBox();
+    final targetZoom = _currentZoom;
+
+    setState(() {
+      _isLoadingHeatmap = true;
+      _heatmapError = null;
+    });
+
+    try {
+      final result = await _mapHeatmapService.fetchHeatmapCells(
+        bounds: targetBounds,
+        zoom: targetZoom,
+        category: _selectedCategory,
+        limit: widget.heatmapCellLimit,
+      );
+
+      if (!mounted ||
+          !_showHeatmap ||
+          requestId != _heatmapRequestSequence) {
+        return;
+      }
+
+      final validCells = result.cells
+          .where((cell) => cell.isValid)
+          .toList(growable: false);
+
+      setState(() {
+        _lastHeatmapZoom = targetZoom;
+        _heatmapCells = validCells;
+        _heatmapMaxDensity = result.maxCellDensity;
+        _isLoadingHeatmap = false;
+        _heatmapError = null;
+      });
+    } catch (_) {
+      if (!mounted ||
+          !_showHeatmap ||
+          requestId != _heatmapRequestSequence) {
+        return;
+      }
+      setState(() {
+        _isLoadingHeatmap = false;
+        _heatmapError = 'Could not load active waste heatmap. Tap retry.';
       });
     }
   }
@@ -313,8 +438,23 @@ class _MapScreenState extends State<MapScreen> {
         _locationError = null;
       });
       if (_selectedReport == null && !_userHasInteracted) {
+        final previousCenter = _lastFetchedBounds;
+        setState(() {
+          _currentZoom = 15.5;
+          _rebuildClustersIfNeeded();
+        });
         _mapController.move(target, 15.5);
-        _scheduleViewportRefresh();
+        final movedToNewLocation = previousCenter == null ||
+            (target.latitude - previousCenter.centerLat).abs() >=
+                (previousCenter.latSpan * 0.12) ||
+            (target.longitude - previousCenter.centerLon).abs() >=
+                (previousCenter.lonSpan * 0.12);
+        if (movedToNewLocation) {
+          _loadViewportIncidents();
+          if (_showHeatmap) {
+            _loadHeatmapCells();
+          }
+        }
       }
       return;
     }
@@ -361,6 +501,95 @@ class _MapScreenState extends State<MapScreen> {
       _selectedCategory = category;
     });
     _loadViewportIncidents();
+    if (_showHeatmap) {
+      _loadHeatmapCells();
+    }
+  }
+
+  void _toggleHeatmap() {
+    final nextValue = !_showHeatmap;
+    setState(() {
+      _showHeatmap = nextValue;
+      if (!nextValue) {
+        _isLoadingHeatmap = false;
+        _heatmapError = null;
+      }
+    });
+    if (nextValue) {
+      _loadHeatmapCells();
+    }
+  }
+
+  void _toggleClustering() {
+    setState(() {
+      _enableClustering = !_enableClustering;
+      _rebuildClustersIfNeeded();
+    });
+  }
+
+  void _onSelectCluster(IncidentMapCluster cluster) {
+    _userHasInteracted = true;
+    final expansionZoom = IncidentClusteringEngine.nextExpansionZoom(
+      cluster: cluster,
+      currentZoom: _currentZoom,
+      clusterRadiusPixels: widget.clusterRadiusPixels,
+    );
+
+    if (expansionZoom != null && expansionZoom > _currentZoom + 0.1) {
+      setState(() {
+        _currentZoom = expansionZoom;
+        _rebuildClustersIfNeeded();
+      });
+      _mapController.move(cluster.latLng, expansionZoom);
+      _scheduleViewportRefresh();
+      return;
+    }
+
+    // Small cluster or coincident spots that cannot split further: open list.
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: AppColors.cardSurface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (sheetContext) => ClusterIncidentListSheet(
+        cluster: cluster,
+        onZoomIn: _currentZoom < 17.5
+            ? () {
+                Navigator.of(sheetContext).pop();
+                setState(() {
+                  _currentZoom = 17.5;
+                  _rebuildClustersIfNeeded();
+                });
+                _mapController.move(cluster.latLng, 17.5);
+                _scheduleViewportRefresh();
+              }
+            : null,
+        onSelectIncident: (item) {
+          Navigator.of(sheetContext).pop();
+          final report = item.toDetailsReport();
+          setState(() {
+            _selectedReport = report;
+          });
+          _openReportDetailsScreen(report);
+        },
+      ),
+    );
+  }
+
+  void _openReportDetailsScreen(WasteReport selected) {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (detailsContext) => WasteReportDetailsScreen(
+          report: selected,
+          reportService: _reportService,
+          locationService: widget.locationService,
+          mapTileProvider: _tileProvider,
+          onOpenOnMap: (_) => Navigator.of(detailsContext).pop(),
+        ),
+      ),
+    );
   }
 
   void _openStatusFilterSheet() {
@@ -410,6 +639,10 @@ class _MapScreenState extends State<MapScreen> {
     _userHasInteracted = true;
     final camera = _mapController.camera;
     final nextZoom = (camera.zoom + delta).clamp(3.0, 18.0);
+    setState(() {
+      _currentZoom = nextZoom;
+      _rebuildClustersIfNeeded();
+    });
     _mapController.move(camera.center, nextZoom);
     _scheduleViewportRefresh();
   }
@@ -421,6 +654,10 @@ class _MapScreenState extends State<MapScreen> {
     });
     final current = _currentLatLng;
     if (current != null) {
+      setState(() {
+        _currentZoom = 16.0;
+        _rebuildClustersIfNeeded();
+      });
       _mapController.move(current, 16.0);
       _scheduleViewportRefresh();
     }
@@ -468,7 +705,7 @@ class _MapScreenState extends State<MapScreen> {
             mapController: _mapController,
             options: MapOptions(
               initialCenter: initialCenter,
-              initialZoom: _defaultZoom,
+              initialZoom: _currentZoom,
               minZoom: 3.0,
               maxZoom: 18.0,
               onMapEvent: (event) {
@@ -479,6 +716,17 @@ class _MapScreenState extends State<MapScreen> {
                     event is MapEventFlingAnimationEnd ||
                     event is MapEventDoubleTapZoomEnd ||
                     event is MapEventScrollWheelZoom) {
+                  final nextZoom = event.camera.zoom;
+                  final prevBucket =
+                      IncidentClusteringEngine.zoomBucketFor(_currentZoom);
+                  final nextBucket =
+                      IncidentClusteringEngine.zoomBucketFor(nextZoom);
+                  _currentZoom = nextZoom;
+                  if (prevBucket != nextBucket && _enableClustering) {
+                    setState(() {
+                      _rebuildClustersIfNeeded();
+                    });
+                  }
                   _scheduleViewportRefresh();
                 }
               },
@@ -518,6 +766,31 @@ class _MapScreenState extends State<MapScreen> {
                       EvictErrorTileStrategy.notVisibleRespectMargin,
                   errorTileCallback: _handleTileError,
                 ),
+              if (_showHeatmap && _heatmapCells.isNotEmpty)
+                CircleLayer(
+                  circles: [
+                    for (final cell in _heatmapCells)
+                      CircleMarker(
+                        point: cell.latLng,
+                        radius: cell.radiusMeters.clamp(120.0, 3200.0),
+                        useRadiusInMeter: true,
+                        color: HeatmapVisualScale.colorForCell(
+                          cell,
+                          maxDensity: _heatmapMaxDensity,
+                        ).withValues(
+                          alpha: HeatmapVisualScale.fillOpacityForCell(
+                            cell,
+                            maxDensity: _heatmapMaxDensity,
+                          ),
+                        ),
+                        borderColor: HeatmapVisualScale.colorForCell(
+                          cell,
+                          maxDensity: _heatmapMaxDensity,
+                        ).withValues(alpha: 0.55),
+                        borderStrokeWidth: 1.4,
+                      ),
+                  ],
+                ),
               if (currentLatLng != null)
                 CircleLayer(
                   circles: [
@@ -536,23 +809,38 @@ class _MapScreenState extends State<MapScreen> {
                 ),
               MarkerLayer(
                 markers: [
-                  for (final incident in _incidents)
-                    Marker(
-                      point: incident.latLng,
-                      width: 52,
-                      height: 52,
-                      alignment: Alignment.topCenter,
-                      child: WasteMapMarker(
-                        report: incident.toDetailsReport(),
-                        reportCount: incident.reportCount,
-                        isSelected: _selectedReport?.id == incident.id ||
-                            _selectedReport?.incidentId == incident.id ||
-                            (incident.linkedReport != null &&
-                                _selectedReport?.id ==
-                                    incident.linkedReport!.id),
-                        onTap: () => _onSelectIncidentMarker(incident),
+                  for (final cluster in _clusters)
+                    if (cluster.isCluster)
+                      Marker(
+                        point: cluster.latLng,
+                        width: 48,
+                        height: 48,
+                        alignment: Alignment.center,
+                        child: IncidentClusterMarker(
+                          cluster: cluster,
+                          onTap: () => _onSelectCluster(cluster),
+                        ),
+                      )
+                    else
+                      Marker(
+                        point: cluster.singleIncident.latLng,
+                        width: 52,
+                        height: 52,
+                        alignment: Alignment.topCenter,
+                        child: WasteMapMarker(
+                          report: cluster.singleIncident.toDetailsReport(),
+                          reportCount: cluster.singleIncident.reportCount,
+                          isSelected: _selectedReport?.id ==
+                                  cluster.singleIncident.id ||
+                              _selectedReport?.incidentId ==
+                                  cluster.singleIncident.id ||
+                              (cluster.singleIncident.linkedReport != null &&
+                                  _selectedReport?.id ==
+                                      cluster.singleIncident.linkedReport!.id),
+                          onTap: () =>
+                              _onSelectIncidentMarker(cluster.singleIncident),
+                        ),
                       ),
-                    ),
                   if (currentLatLng != null)
                     Marker(
                       point: currentLatLng,
@@ -590,13 +878,20 @@ class _MapScreenState extends State<MapScreen> {
                             _userHasInteracted = false;
                             _fetchCurrentLocation();
                             _loadViewportIncidents();
+                            if (_showHeatmap) {
+                              _loadHeatmapCells();
+                            }
                           },
                         ),
                         const SizedBox(height: 8),
                         MapLayerControls(
                           baseLayer: _baseLayer,
                           statusFilter: _statusFilter,
+                          enableClustering: _enableClustering,
+                          showHeatmap: _showHeatmap,
                           onSelectBaseLayer: _selectBaseLayer,
+                          onToggleClustering: _toggleClustering,
+                          onToggleHeatmap: _toggleHeatmap,
                           onOpenStatusFilter: _openStatusFilterSheet,
                           onOpenLegend: _openLegendSheet,
                         ),
@@ -641,7 +936,25 @@ class _MapScreenState extends State<MapScreen> {
                                 _statusFilter = const MapStatusFilter.all();
                               });
                               _loadViewportIncidents();
+                              if (_showHeatmap) {
+                                _loadHeatmapCells();
+                              }
                             },
+                          ),
+                        ],
+                        if (_showHeatmap &&
+                            (_isLoadingHeatmap ||
+                                _heatmapError != null ||
+                                (!_isLoadingHeatmap &&
+                                    _heatmapCells.isEmpty))) ...[
+                          const SizedBox(height: 6),
+                          _HeatmapStatusStrip(
+                            isLoading: _isLoadingHeatmap,
+                            errorMessage: _heatmapError,
+                            isEmpty: !_isLoadingHeatmap &&
+                                _heatmapError == null &&
+                                _heatmapCells.isEmpty,
+                            onRetry: () => _loadHeatmapCells(),
                           ),
                         ],
                       ],
@@ -670,22 +983,8 @@ class _MapScreenState extends State<MapScreen> {
                               child: WasteReportDetailsCard(
                                 report: _selectedReport!,
                                 compact: true,
-                                onViewFullDetails: () {
-                                  final selected = _selectedReport!;
-                                  Navigator.of(context).push(
-                                    MaterialPageRoute<void>(
-                                      builder: (detailsContext) =>
-                                          WasteReportDetailsScreen(
-                                        report: selected,
-                                        reportService: _reportService,
-                                        locationService: widget.locationService,
-                                        mapTileProvider: _tileProvider,
-                                        onOpenOnMap: (_) =>
-                                            Navigator.of(detailsContext).pop(),
-                                      ),
-                                    ),
-                                  );
-                                },
+                                onViewFullDetails: () =>
+                                    _openReportDetailsScreen(_selectedReport!),
                                 onClose: () {
                                   setState(() {
                                     _selectedReport = null;
@@ -1566,5 +1865,138 @@ class _MiniCoordTile extends StatelessWidget {
         ],
       ),
     );
+  }
+}
+
+class _HeatmapStatusStrip extends StatelessWidget {
+  const _HeatmapStatusStrip({
+    required this.isLoading,
+    required this.errorMessage,
+    required this.isEmpty,
+    required this.onRetry,
+  });
+
+  final bool isLoading;
+  final String? errorMessage;
+  final bool isEmpty;
+  final VoidCallback onRetry;
+
+  @override
+  Widget build(BuildContext context) {
+    if (isLoading) {
+      return Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+        decoration: BoxDecoration(
+          color: Colors.white.withValues(alpha: 0.96),
+          borderRadius: BorderRadius.circular(999),
+          border: Border.all(color: AppColors.subtleDivider),
+        ),
+        child: const Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            SizedBox(
+              width: 12,
+              height: 12,
+              child: CircularProgressIndicator(
+                strokeWidth: 2,
+                color: AppColors.alertCoral,
+              ),
+            ),
+            SizedBox(width: 8),
+            Flexible(
+              child: Text(
+                'Loading active waste heatmap...',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w600,
+                  color: AppColors.textSecondary,
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    if (errorMessage != null) {
+      return Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        decoration: BoxDecoration(
+          color: AppColors.alertCoralBg,
+          borderRadius: BorderRadius.circular(14),
+        ),
+        child: Row(
+          children: [
+            const Icon(
+              Icons.thermostat_rounded,
+              size: 16,
+              color: AppColors.alertCoral,
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                errorMessage!,
+                style: const TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w600,
+                  color: AppColors.alertCoral,
+                ),
+              ),
+            ),
+            TextButton(
+              onPressed: onRetry,
+              style: TextButton.styleFrom(
+                foregroundColor: AppColors.alertCoral,
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                minimumSize: Size.zero,
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              ),
+              child: const Text(
+                'Retry',
+                style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    if (isEmpty) {
+      return Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+        decoration: BoxDecoration(
+          color: Colors.white.withValues(alpha: 0.96),
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: AppColors.subtleDivider),
+        ),
+        child: const Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              Icons.check_circle_outline_rounded,
+              size: 15,
+              color: AppColors.primaryGreen,
+            ),
+            SizedBox(width: 7),
+            Flexible(
+              child: Text(
+                'No active waste hotspots in this view.',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w600,
+                  color: AppColors.textSecondary,
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    return const SizedBox.shrink();
   }
 }

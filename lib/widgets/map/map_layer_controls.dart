@@ -23,6 +23,10 @@ class MapLayerControls extends StatelessWidget {
     required this.onSelectBaseLayer,
     required this.onOpenStatusFilter,
     required this.onOpenLegend,
+    this.showHeatmap = false,
+    this.onToggleHeatmap,
+    this.enableClustering = true,
+    this.onToggleClustering,
   });
 
   final MapBaseLayer baseLayer;
@@ -30,6 +34,10 @@ class MapLayerControls extends StatelessWidget {
   final ValueChanged<MapBaseLayer> onSelectBaseLayer;
   final VoidCallback onOpenStatusFilter;
   final VoidCallback onOpenLegend;
+  final bool showHeatmap;
+  final VoidCallback? onToggleHeatmap;
+  final bool enableClustering;
+  final VoidCallback? onToggleClustering;
 
   @override
   Widget build(BuildContext context) {
@@ -51,6 +59,21 @@ class MapLayerControls extends StatelessWidget {
             isSelected: baseLayer == MapBaseLayer.satellite,
             onTap: () => onSelectBaseLayer(MapBaseLayer.satellite),
           ),
+          if (onToggleClustering != null)
+            _ControlChip(
+              icon: Icons.workspaces_rounded,
+              label: 'Cluster',
+              isSelected: enableClustering,
+              onTap: onToggleClustering!,
+            ),
+          if (onToggleHeatmap != null)
+            _ControlChip(
+              icon: Icons.thermostat_rounded,
+              label: 'Heatmap',
+              isSelected: showHeatmap,
+              selectedColor: AppColors.alertCoral,
+              onTap: onToggleHeatmap!,
+            ),
           _ControlChip(
             icon: Icons.filter_list_rounded,
             label: statusFilter.chipLabel,
@@ -75,18 +98,20 @@ class _ControlChip extends StatelessWidget {
     required this.label,
     required this.isSelected,
     required this.onTap,
+    this.selectedColor = AppColors.deepForest,
   });
 
   final IconData icon;
   final String label;
   final bool isSelected;
   final VoidCallback onTap;
+  final Color selectedColor;
 
   @override
   Widget build(BuildContext context) {
     return Material(
       color: isSelected
-          ? AppColors.deepForest
+          ? selectedColor
           : Colors.white.withValues(alpha: 0.96),
       borderRadius: BorderRadius.circular(AppRadii.pill),
       child: InkWell(
@@ -98,7 +123,7 @@ class _ControlChip extends StatelessWidget {
             borderRadius: BorderRadius.circular(AppRadii.pill),
             border: Border.all(
               color: isSelected
-                  ? AppColors.deepForest
+                  ? selectedColor
                   : AppColors.softMintBorder,
             ),
             boxShadow: [

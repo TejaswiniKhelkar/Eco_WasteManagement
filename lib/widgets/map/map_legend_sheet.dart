@@ -73,6 +73,49 @@ class MapLegendSheet extends StatelessWidget {
                 ],
               ),
             ),
+            const SizedBox(height: 8),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              decoration: BoxDecoration(
+                color: AppColors.mintSurface,
+                borderRadius: BorderRadius.circular(AppRadii.md),
+                border: Border.all(color: AppColors.softMintBorder),
+              ),
+              child: Row(
+                children: [
+                  Container(
+                    width: 22,
+                    height: 22,
+                    decoration: BoxDecoration(
+                      color: AppColors.primaryGreen,
+                      shape: BoxShape.circle,
+                      border: Border.all(color: Colors.white, width: 2),
+                    ),
+                    child: const Center(
+                      child: Text(
+                        '4',
+                        style: TextStyle(
+                          fontSize: 10,
+                          fontWeight: FontWeight.w800,
+                          color: Colors.white,
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  const Expanded(
+                    child: Text(
+                      'Cluster badge showing count of grouped canonical incidents (tap to zoom or list)',
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                        color: AppColors.deepForest,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
             const SizedBox(height: 16),
             Text('Waste Categories', style: textTheme.titleMedium),
             const SizedBox(height: 8),
@@ -102,6 +145,35 @@ class MapLegendSheet extends StatelessWidget {
                     icon: WasteReportStyles.statusStyle(status).icon,
                     label: status.label,
                   ),
+              ],
+            ),
+            const SizedBox(height: 16),
+            Text('Active Heatmap Density', style: textTheme.titleMedium),
+            const SizedBox(height: 4),
+            Text(
+              'Aggregates active canonical incidents only (verified resolved spots are excluded).',
+              style: textTheme.bodyMedium,
+            ),
+            const SizedBox(height: 8),
+            const Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                _LegendPill(
+                  color: AppColors.primaryGreen,
+                  icon: Icons.lens_blur_rounded,
+                  label: 'Low (1 active)',
+                ),
+                _LegendPill(
+                  color: AppColors.warningAmber,
+                  icon: Icons.thermostat_rounded,
+                  label: 'Moderate',
+                ),
+                _LegendPill(
+                  color: AppColors.alertCoral,
+                  icon: Icons.whatshot_rounded,
+                  label: 'High concentration',
+                ),
               ],
             ),
           ],

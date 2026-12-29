@@ -508,6 +508,7 @@ void main() {
       expect(find.text('Loading waste reports...'), findsOneWidget);
 
       // Apply category filter while initial viewport request is still in-flight.
+      await tester.ensureVisible(find.text('Organic'));
       await tester.tap(find.text('Organic'));
       await tester.pumpAndSettle();
       expect(find.text('1 reports • OpenStreetMap'), findsOneWidget);
@@ -535,6 +536,7 @@ void main() {
       expect(find.byType(WasteMapMarker), findsOneWidget);
 
       // Trigger network failure (call 3), verify error banner, then retry to empty state (call 4).
+      await tester.ensureVisible(find.text('All'));
       await tester.tap(find.text('All'));
       await tester.pumpAndSettle();
       expect(

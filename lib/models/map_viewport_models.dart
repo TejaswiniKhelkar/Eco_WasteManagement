@@ -187,7 +187,22 @@ class WasteIncidentMarkerItem {
   /// Creates a canonical map item from a local/owned [WasteReport] while
   /// excluding reporter user IDs from the public map representation.
   factory WasteIncidentMarkerItem.fromWasteReport(WasteReport report) {
-    final sanitizedReport = report.copyWith(reporterId: null);
+    final sanitizedReport = WasteReport(
+      id: report.id,
+      category: report.category,
+      description: report.description,
+      imagePath: report.imagePath,
+      imageBytes: report.imageBytes,
+      latitude: report.latitude,
+      longitude: report.longitude,
+      reportedAt: report.reportedAt,
+      status: report.status,
+      locationLabel: report.locationLabel,
+      incidentId: report.incidentId,
+      reporterId: null,
+      areaId: report.areaId,
+      updatedAt: report.updatedAt,
+    );
     return WasteIncidentMarkerItem(
       id: report.incidentId ?? report.id,
       category: report.category,
