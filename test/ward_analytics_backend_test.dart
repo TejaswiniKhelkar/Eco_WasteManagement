@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:io';
 
 import 'package:ecocycle/models/report_waste_models.dart';
@@ -307,8 +306,8 @@ void main() {
     test('rejects invalid date range and signed-out sessions as unauthorized',
         () async {
       final service = SupabaseWardAnalyticsService.testable(
+        (_, _) async => const [],
         currentUserId: () => null,
-        rpcCaller: (_, _) async => const [],
       );
 
       await expectLater(
@@ -344,8 +343,7 @@ void main() {
       final capturedParams = <String, Map<String, dynamic>>{};
 
       final service = SupabaseWardAnalyticsService.testable(
-        currentUserId: () => 'auth-user-1',
-        rpcCaller: (fn, params) async {
+        (fn, params) async {
           capturedParams[fn] = params;
           if (fn == 'get_ward_incident_analytics') {
             // Limit requested = 2 -> service requests 3 to detect hasMoreWards
@@ -398,6 +396,7 @@ void main() {
           }
           return const [];
         },
+        currentUserId: () => 'auth-user-1',
       );
 
       final result = await service.fetchWardAnalytics(
@@ -426,13 +425,13 @@ void main() {
     test('maps RLS/RBAC 42501, missing 0008 RPC, offline SocketException, and timeout errors cleanly',
         () async {
       final unauthorizedService = SupabaseWardAnalyticsService.testable(
-        currentUserId: () => 'auth-user-2',
-        rpcCaller: (_, _) async {
+        (_, _) async {
           throw const PostgrestException(
             message: 'Not authorized to access analytics for ward w-99.',
             code: '42501',
           );
         },
+        currentUserId: () => 'auth-user-2',
       );
       await expectLater(
         unauthorizedService.fetchWardAnalytics(
@@ -448,13 +447,13 @@ void main() {
       );
 
       final missingRpcService = SupabaseWardAnalyticsService.testable(
-        currentUserId: () => 'auth-user-2',
-        rpcCaller: (_, _) async {
+        (_, _) async {
           throw const PostgrestException(
             message: 'Could not find function public.get_ward_incident_analytics',
             code: 'PGRST202',
           );
         },
+        currentUserId: () => 'auth-user-2',
       );
       await expectLater(
         missingRpcService.fetchWardAnalytics(),
@@ -468,9 +467,9 @@ void main() {
       );
 
       final offlineService = SupabaseWardAnalyticsService.testable(
-        currentUserId: () => 'auth-user-2',
-        rpcCaller: (_, _) async =>
+        (_, _) async =>
             throw const SocketException('Network unreachable'),
+        currentUserId: () => 'auth-user-2',
       );
       await expectLater(
         offlineService.fetchWardAnalytics(),
@@ -484,12 +483,12 @@ void main() {
       );
 
       final timeoutService = SupabaseWardAnalyticsService.testable(
-        currentUserId: () => 'auth-user-2',
-        requestTimeout: const Duration(milliseconds: 20),
-        rpcCaller: (_, _) => Future<dynamic>.delayed(
+        (_, _) => Future<dynamic>.delayed(
           const Duration(milliseconds: 200),
           () => const [],
         ),
+        currentUserId: () => 'auth-user-2',
+        requestTimeout: const Duration(milliseconds: 20),
       );
       await expectLater(
         timeoutService.fetchWardAnalytics(),

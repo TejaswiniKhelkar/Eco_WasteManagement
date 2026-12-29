@@ -27,12 +27,11 @@ class SupabaseWardAnalyticsService implements WardAnalyticsService {
         _userIdReader = null;
 
   @visibleForTesting
-  const SupabaseWardAnalyticsService.testable({
-    required WardRpcCaller rpcCaller,
+  const SupabaseWardAnalyticsService.testable(
+    this._rpcCaller, {
     String? Function()? currentUserId,
     this.requestTimeout = const Duration(seconds: 12),
   })  : client = null,
-        _rpcCaller = rpcCaller,
         _userIdReader = currentUserId;
 
   final SupabaseClient? client;
