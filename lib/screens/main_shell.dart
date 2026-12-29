@@ -4,6 +4,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../config/supabase_config.dart';
 import '../models/waste_report.dart';
+import '../services/auth_controller.dart';
 import '../services/location_service.dart';
 import '../services/supabase_waste_report_service.dart';
 import '../services/waste_report_service.dart';
@@ -11,6 +12,7 @@ import '../theme/app_theme.dart';
 import '../widgets/design_system/design_system.dart';
 import 'home_screen.dart';
 import 'map_screen.dart';
+import 'profile_screen.dart';
 import 'reports_screen.dart';
 
 /// Top-level navigation shell hosting lazy-mounted tabs and a smooth
@@ -21,11 +23,13 @@ class MainShell extends StatefulWidget {
     this.locationService = const GeolocatorLocationService(),
     this.reportService,
     this.mapTileProvider,
+    this.authController,
   });
 
   final LocationService locationService;
   final WasteReportService? reportService;
   final TileProvider? mapTileProvider;
+  final AuthController? authController;
 
   @override
   State<MainShell> createState() => _MainShellState();
@@ -63,6 +67,10 @@ class _MainShellState extends State<MainShell> {
 
   @override
   Widget build(BuildContext context) {
+    final activeController = widget.authController;
+    final citizenName =
+        activeController?.session?.profile.displayName ?? 'Maya';
+
     final screens = <Widget>[
       TickerMode(
         enabled: _selectedIndex == 0,
@@ -70,6 +78,7 @@ class _MainShellState extends State<MainShell> {
           onNavigateToTab: _onDestinationSelected,
           reportService: _reportService,
           locationService: widget.locationService,
+          userName: citizenName,
         ),
       ),
       if (_mountedTabs.contains(1))
@@ -98,12 +107,14 @@ class _MainShellState extends State<MainShell> {
       if (_mountedTabs.contains(3))
         TickerMode(
           enabled: _selectedIndex == 3,
-          child: const _PlaceholderTabScreen(
-            icon: Icons.person_rounded,
-            title: 'Profile',
-            subtitle:
-                'Manage your eco points, badges, and district preferences.',
-          ),
+          child: activeController != null
+              ? ProfileScreen(controller: activeController)
+              : const _PlaceholderTabScreen(
+                  icon: Icons.person_rounded,
+                  title: 'Profile',
+                  subtitle:
+                      'Manage your eco points, badges, and district preferences.',
+                ),
         )
       else
         const SizedBox.shrink(),

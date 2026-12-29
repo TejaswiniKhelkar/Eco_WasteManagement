@@ -16,6 +16,8 @@ class LocationCaptureCard extends StatelessWidget {
     required this.onCaptureLocation,
     this.isLoading = false,
     this.isResolvingAddress = false,
+    this.isConfirmed = true,
+    this.onConfirmLocation,
     this.errorMessage,
     this.isPermanentlyDenied = false,
     this.onOpenSettings,
@@ -27,6 +29,8 @@ class LocationCaptureCard extends StatelessWidget {
   final VoidCallback onCaptureLocation;
   final bool isLoading;
   final bool isResolvingAddress;
+  final bool isConfirmed;
+  final VoidCallback? onConfirmLocation;
   final String? errorMessage;
   final bool isPermanentlyDenied;
   final VoidCallback? onOpenSettings;
@@ -214,17 +218,21 @@ class LocationCaptureCard extends StatelessWidget {
                   const SizedBox(height: 8),
                   Row(
                     children: [
-                      const Icon(
-                        Icons.verified_rounded,
-                        size: 14,
+                      Icon(
+                        isConfirmed
+                            ? Icons.verified_rounded
+                            : Icons.touch_app_outlined,
+                        size: 15,
                         color: AppColors.primaryGreen,
                       ),
-                      const SizedBox(width: 5),
+                      const SizedBox(width: 6),
                       Expanded(
                         child: Text(
-                          isResolvingAddress
-                              ? 'GPS coordinates confirmed • resolving street name'
-                              : 'Location confirmed for waste report pin',
+                          !isConfirmed
+                              ? 'Confirm this pin to check authorities'
+                              : isResolvingAddress
+                                  ? 'GPS coordinates confirmed • resolving street name'
+                                  : 'Location confirmed for waste report pin',
                           style: const TextStyle(
                             fontSize: 11.5,
                             fontWeight: FontWeight.w700,
@@ -232,6 +240,26 @@ class LocationCaptureCard extends StatelessWidget {
                           ),
                         ),
                       ),
+                      if (!isConfirmed && onConfirmLocation != null)
+                        TextButton(
+                          onPressed: onConfirmLocation,
+                          style: TextButton.styleFrom(
+                            foregroundColor: AppColors.deepForest,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 2,
+                            ),
+                            minimumSize: Size.zero,
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          ),
+                          child: const Text(
+                            'Confirm Location',
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
                     ],
                   ),
                 ],

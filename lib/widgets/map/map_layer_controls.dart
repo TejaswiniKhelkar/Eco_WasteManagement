@@ -1,0 +1,135 @@
+import 'package:flutter/material.dart';
+
+import '../../models/map_viewport_models.dart';
+import '../../theme/app_theme.dart';
+
+/// Base map tile layer options for [MapScreen].
+enum MapBaseLayer {
+  standard('Standard'),
+  satellite('Satellite');
+
+  const MapBaseLayer(this.label);
+
+  final String label;
+}
+
+/// Compact toolbar for switching between Standard OpenStreetMap and Satellite
+/// layers, opening the backend-aligned status filter sheet, and viewing the legend.
+class MapLayerControls extends StatelessWidget {
+  const MapLayerControls({
+    super.key,
+    required this.baseLayer,
+    required this.statusFilter,
+    required this.onSelectBaseLayer,
+    required this.onOpenStatusFilter,
+    required this.onOpenLegend,
+  });
+
+  final MapBaseLayer baseLayer;
+  final MapStatusFilter statusFilter;
+  final ValueChanged<MapBaseLayer> onSelectBaseLayer;
+  final VoidCallback onOpenStatusFilter;
+  final VoidCallback onOpenLegend;
+
+  @override
+  Widget build(BuildContext context) {
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: Wrap(
+        spacing: 8,
+        runSpacing: 6,
+        children: [
+          _ControlChip(
+            icon: Icons.map_outlined,
+            label: 'Standard',
+            isSelected: baseLayer == MapBaseLayer.standard,
+            onTap: () => onSelectBaseLayer(MapBaseLayer.standard),
+          ),
+          _ControlChip(
+            icon: Icons.satellite_alt_rounded,
+            label: 'Satellite',
+            isSelected: baseLayer == MapBaseLayer.satellite,
+            onTap: () => onSelectBaseLayer(MapBaseLayer.satellite),
+          ),
+          _ControlChip(
+            icon: Icons.filter_list_rounded,
+            label: statusFilter.chipLabel,
+            isSelected: !statusFilter.isDefault,
+            onTap: onOpenStatusFilter,
+          ),
+          _ControlChip(
+            icon: Icons.info_outline_rounded,
+            label: 'Legend',
+            isSelected: false,
+            onTap: onOpenLegend,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ControlChip extends StatelessWidget {
+  const _ControlChip({
+    required this.icon,
+    required this.label,
+    required this.isSelected,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String label;
+  final bool isSelected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: isSelected
+          ? AppColors.deepForest
+          : Colors.white.withValues(alpha: 0.96),
+      borderRadius: BorderRadius.circular(AppRadii.pill),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(AppRadii.pill),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(AppRadii.pill),
+            border: Border.all(
+              color: isSelected
+                  ? AppColors.deepForest
+                  : AppColors.softMintBorder,
+            ),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: 0.05),
+                blurRadius: 6,
+                offset: const Offset(0, 2),
+              ),
+            ],
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                icon,
+                size: 15,
+                color: isSelected ? Colors.white : AppColors.deepForest,
+              ),
+              const SizedBox(width: 6),
+              Text(
+                label,
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                  color: isSelected ? Colors.white : AppColors.textPrimary,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}

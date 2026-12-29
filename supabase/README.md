@@ -7,15 +7,20 @@ Run the SQL files in order inside your Supabase project's **SQL Editor** (or via
 1. `migrations/0001_initial_ecocycle_schema.sql` — Enables `pgcrypto` and `postgis`, creates core tables (`wards`, `profiles`, `user_roles`, `authorities`, `authority_wards`, `authority_staff`, `collection_teams`, `team_members`, `waste_incidents`, `waste_reports`, `report_images`, `report_status_history`, `report_resolutions`), `GIST` spatial indexes, `updated_at` triggers, and 20 km / duplicate-incident PostGIS RPCs.
 2. `migrations/0002_rls_and_storage_policies.sql` — Configures Row Level Security (RLS) policies for citizens, assigned authorities, and assigned collection teams, signup profile triggers, transactional RPCs, and the private `waste-report-images` Storage bucket.
 3. `migrations/0003_security_and_postgis_hardening.sql` — Additive security, verification, and PostGIS hardening: runs preflight data checks, enforces `search_path = public, extensions`, blocks direct client writes to `waste_reports`/`waste_incidents`/`report_resolutions`, separates team completion proof (`submit_collection_completion`) from authority verification (`verify_incident_resolution`), validates uploaded storage paths, protects `profiles.is_active`, hardens `REVOKE`/`GRANT` privileges, and safely syncs incident assignments.
+4. `migrations/0004_auth_and_profile_hardening.sql` — Additive auth & profile hardening: stores optional signup `phone` in `handle_new_auth_user()` while strictly locking public signups to `'citizen'`, protects immutable profile columns (`id`, `created_at`, `is_active`), and revokes direct client write privileges on `user_roles`, `authority_staff`, and `team_members`.
+5. `migrations/0005_rbac_and_storage_consistency.sql` — Additive RBAC & storage hardening: aligns `is_authority_staff_for`/`is_team_member_for` with `public.user_roles`, enforces cross-incident ownership on `report_images` evidence inserts, blocks `..` traversal on `storage.objects` uploads, and revokes direct write privileges on reference/audit tables and `profiles` insert/delete.
+6. `migrations/0006_viewport_waste_incidents_rpc.sql` — Additive PostGIS viewport RPC proposal (Task 7B.1): adds privacy-safe `get_viewport_waste_incidents` returning canonical incident pins inside the visible map bounding box with status/category filters and pagination (`p_limit`, `p_offset`).
 
 ## 2. Run Flutter With Supabase Credentials
 
-Pass only the public project URL and anon/publishable key at build/run time (never commit or embed the `service_role` key in Flutter):
+Pass only public client configuration via `--dart-define` at build/run time (never commit or embed the `service_role` key or private satellite imagery API keys in Flutter):
 
 ```bash
 flutter run \
   --dart-define=SUPABASE_URL=https://YOUR_PROJECT.supabase.co \
-  --dart-define=SUPABASE_ANON_KEY=YOUR_SUPABASE_ANON_KEY
+  --dart-define=SUPABASE_ANON_KEY=YOUR_SUPABASE_ANON_KEY \
+  --dart-define=SATELLITE_TILE_URL=https://YOUR_LICENSED_SATELLITE_TILES/{z}/{x}/{y}.png \
+  --dart-define=SATELLITE_ATTRIBUTION="© Imagery Provider"
 ```
 
 When `--dart-define` values are omitted, EcoCycle safely runs with its local in-memory service (`SampleWasteReportService`).

@@ -23,11 +23,13 @@ class HomeScreen extends StatefulWidget {
     required this.onNavigateToTab,
     this.reportService,
     this.locationService = const GeolocatorLocationService(),
+    this.userName = 'Maya',
   });
 
   final ValueChanged<int> onNavigateToTab;
   final WasteReportService? reportService;
   final LocationService locationService;
+  final String userName;
 
   @override
   State<HomeScreen> createState() => _HomeScreenState();
@@ -126,7 +128,7 @@ class _HomeScreenState extends State<HomeScreen> {
                           EcoEntranceTransition(
                             order: 0,
                             child: HomeHeader(
-                              userName: 'Maya',
+                              userName: widget.userName,
                               districtName: overview.zoneName,
                               onNotificationTap: () => _showMessage(
                                 'All neighborhood pickup alerts are up to date.',

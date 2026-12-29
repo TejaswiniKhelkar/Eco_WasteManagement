@@ -1,35 +1,55 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../config/supabase_config.dart';
+import '../models/map_viewport_models.dart';
 import '../models/report_waste_models.dart';
 import '../models/waste_report.dart';
 import '../services/location_service.dart';
+import '../services/map_incident_service.dart';
 import '../services/waste_report_service.dart';
 import '../theme/app_theme.dart';
 import '../utils/waste_report_styles.dart';
+import '../widgets/map/map_layer_controls.dart';
+import '../widgets/map/map_legend_sheet.dart';
+import '../widgets/map/map_status_filter_sheet.dart';
+import '../widgets/map/satellite_unavailable_banner.dart';
 import '../widgets/reports/waste_map_marker.dart';
 import '../widgets/reports/waste_report_details_card.dart';
 import 'waste_report_details_screen.dart';
 
-/// Interactive OpenStreetMap screen displaying live GPS coordinates and
-/// color-coded waste report markers with tap-to-inspect popups.
+/// Interactive OpenStreetMap & configurable Satellite map screen displaying
+/// live GPS coordinates, viewport-fetched canonical incidents, and status filters.
 class MapScreen extends StatefulWidget {
   const MapScreen({
     super.key,
     this.isActive = true,
     this.locationService = const GeolocatorLocationService(),
     this.reportService,
+    this.mapIncidentService,
     this.tileProvider,
     this.focusedReport,
+    this.satelliteTileUrlTemplate,
+    this.satelliteAttribution,
+    this.viewportPageLimit = 200,
+    this.viewportDebounceDuration = const Duration(milliseconds: 350),
   });
 
   /// Controls whether GPS fetching starts automatically when embedded in tabs.
   final bool isActive;
   final LocationService locationService;
   final WasteReportService? reportService;
+  final MapIncidentService? mapIncidentService;
   final TileProvider? tileProvider;
   final WasteReport? focusedReport;
+  final String? satelliteTileUrlTemplate;
+  final String? satelliteAttribution;
+  final int viewportPageLimit;
+  final Duration viewportDebounceDuration;
 
   @override
   State<MapScreen> createState() => _MapScreenState();
@@ -40,28 +60,47 @@ class _MapScreenState extends State<MapScreen> {
   static const double _defaultZoom = 14.5;
 
   final MapController _mapController = MapController();
+  final StreamController<void> _tileResetController =
+      StreamController<void>.broadcast();
   late final WasteReportService _reportService;
+  late final MapIncidentService _mapIncidentService;
+  late final TileProvider _tileProvider;
+
+  Timer? _viewportDebounceTimer;
+  MapBoundingBox? _lastFetchedBounds;
 
   GpsCoordinates? _coordinates;
   bool _isFetchingLocation = false;
   bool _hasRequestedInitialLocation = false;
+  bool _userHasInteracted = false;
   LocationStatus? _locationStatus;
   String? _locationError;
 
-  List<WasteReport> _reports = const [];
-  bool _isLoadingReports = true;
-  String? _reportsError;
+  List<WasteIncidentMarkerItem> _incidents = const [];
+  bool _hasMoreIncidents = false;
+  int _loadedOffset = 0;
+  bool _isLoadingIncidents = true;
+  bool _isLoadingMoreIncidents = false;
+  String? _incidentsError;
   WasteCategory? _selectedCategory;
+  MapStatusFilter _statusFilter = const MapStatusFilter.all();
   WasteReport? _selectedReport;
-  int _reportsRequestSequence = 0;
+  MapBaseLayer _baseLayer = MapBaseLayer.standard;
+  bool _hasTileLoadError = false;
+  int _viewportRequestSequence = 0;
 
   @override
   void initState() {
     super.initState();
     _reportService = widget.reportService ?? SampleWasteReportService();
+    _mapIncidentService = widget.mapIncidentService ??
+        ((SupabaseConfig.isConfigured && widget.reportService == null)
+            ? SupabaseMapIncidentService(client: Supabase.instance.client)
+            : LocalMapIncidentService(reportService: _reportService));
+    _tileProvider = widget.tileProvider ?? NetworkTileProvider();
     _reportService.changes.addListener(_onReportsChanged);
     _selectedReport = widget.focusedReport;
-    _loadReports();
+    _loadViewportIncidents();
     if (widget.isActive) {
       _hasRequestedInitialLocation = true;
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -86,22 +125,26 @@ class _MapScreenState extends State<MapScreen> {
     if (newFocus != null && newFocus.id != oldWidget.focusedReport?.id) {
       setState(() {
         _selectedCategory = null;
+        _statusFilter = const MapStatusFilter.all();
         _selectedReport = newFocus;
+        _userHasInteracted = false;
       });
-      _loadReports(category: null);
       _mapController.move(newFocus.latLng, 16.0);
+      _loadViewportIncidents();
     }
   }
 
   @override
   void dispose() {
+    _viewportDebounceTimer?.cancel();
     _reportService.changes.removeListener(_onReportsChanged);
+    _tileResetController.close();
     _mapController.dispose();
     super.dispose();
   }
 
   void _onReportsChanged() {
-    _loadReports(category: _selectedCategory);
+    _loadViewportIncidents();
   }
 
   LatLng? get _currentLatLng {
@@ -110,51 +153,143 @@ class _MapScreenState extends State<MapScreen> {
     return LatLng(coords.latitude, coords.longitude);
   }
 
-  Future<void> _loadReports({WasteCategory? category}) async {
-    final requestId = ++_reportsRequestSequence;
+  String get _effectiveSatelliteUrl =>
+      (widget.satelliteTileUrlTemplate ??
+              SupabaseConfig.satelliteTileUrlTemplate)
+          .trim();
+
+  String get _effectiveSatelliteAttribution =>
+      (widget.satelliteAttribution ?? SupabaseConfig.satelliteAttribution)
+          .trim();
+
+  bool get _hasConfiguredSatellite =>
+      SupabaseConfig.isValidTileTemplate(_effectiveSatelliteUrl);
+
+  MapBoundingBox _currentBoundingBox() {
+    try {
+      final bounds = _mapController.camera.visibleBounds;
+      final candidate = MapBoundingBox(
+        minLat: bounds.southWest.latitude,
+        minLon: bounds.southWest.longitude,
+        maxLat: bounds.northEast.latitude,
+        maxLon: bounds.northEast.longitude,
+      );
+      if (candidate.isValid) {
+        return candidate;
+      }
+    } catch (_) {
+      // Camera may not yet be attached on initial build; fall back to bounded box.
+    }
+
+    final center =
+        _selectedReport?.latLng ??
+        _currentLatLng ??
+        widget.focusedReport?.latLng ??
+        _defaultCenter;
+    const halfSpan = 0.035;
+    return MapBoundingBox(
+      minLat: (center.latitude - halfSpan).clamp(-89.9, 89.9).toDouble(),
+      minLon: (center.longitude - halfSpan).clamp(-179.9, 179.9).toDouble(),
+      maxLat: (center.latitude + halfSpan).clamp(-89.9, 89.9).toDouble(),
+      maxLon: (center.longitude + halfSpan).clamp(-179.9, 179.9).toDouble(),
+    );
+  }
+
+  void _scheduleViewportRefresh() {
+    final nextBounds = _currentBoundingBox();
+    if (!nextBounds.hasMeaningfulShiftFrom(_lastFetchedBounds)) {
+      return;
+    }
+
+    _viewportDebounceTimer?.cancel();
+    _viewportDebounceTimer = Timer(widget.viewportDebounceDuration, () {
+      if (mounted) {
+        _loadViewportIncidents(boundsOverride: _currentBoundingBox());
+      }
+    });
+  }
+
+  Future<void> _loadViewportIncidents({
+    MapBoundingBox? boundsOverride,
+    bool loadNextPage = false,
+  }) async {
+    _viewportDebounceTimer?.cancel();
+    final requestId = ++_viewportRequestSequence;
+    final targetBounds = boundsOverride ?? _currentBoundingBox();
+    final nextOffset = loadNextPage ? _loadedOffset + widget.viewportPageLimit : 0;
+
     setState(() {
-      _isLoadingReports = true;
-      _reportsError = null;
+      if (loadNextPage) {
+        _isLoadingMoreIncidents = true;
+      } else {
+        _isLoadingIncidents = true;
+      }
+      _incidentsError = null;
     });
 
     try {
-      final fetched = await _reportService.fetchReports(
-        categoryFilter: category,
+      final result = await _mapIncidentService.fetchViewportIncidents(
+        bounds: targetBounds,
+        category: _selectedCategory,
+        statusFilter: _statusFilter,
+        limit: widget.viewportPageLimit,
+        offset: nextOffset,
       );
-      if (!mounted || requestId != _reportsRequestSequence) return;
-      final validReports = fetched
-          .where(
-            (r) =>
-                r.latitude.isFinite &&
-                r.longitude.isFinite &&
-                r.latitude >= -90 &&
-                r.latitude <= 90 &&
-                r.longitude >= -180 &&
-                r.longitude <= 180,
-          )
+
+      if (!mounted || requestId != _viewportRequestSequence) return;
+
+      final validPage = result.incidents
+          .where((item) => item.id.isNotEmpty && item.hasValidCoordinates)
           .toList(growable: false);
+
+      final combined = loadNextPage
+          ? _mergeUniqueById(_incidents, validPage)
+          : validPage;
+
       WasteReport? refreshedSelected;
       if (_selectedReport != null) {
-        for (final item in validReports) {
-          if (item.id == _selectedReport!.id) {
-            refreshedSelected = item;
+        for (final item in combined) {
+          if (item.id == _selectedReport!.id ||
+              item.id == _selectedReport!.incidentId ||
+              item.linkedReport?.id == _selectedReport!.id) {
+            refreshedSelected = item.toDetailsReport();
             break;
           }
         }
       }
+
       setState(() {
-        _reports = validReports;
-        _isLoadingReports = false;
-        _reportsError = null;
+        _lastFetchedBounds = targetBounds;
+        _incidents = combined;
+        _hasMoreIncidents = result.hasMore;
+        _loadedOffset = nextOffset;
+        _isLoadingIncidents = false;
+        _isLoadingMoreIncidents = false;
+        _incidentsError = null;
         _selectedReport = refreshedSelected;
       });
     } catch (_) {
-      if (!mounted || requestId != _reportsRequestSequence) return;
+      if (!mounted || requestId != _viewportRequestSequence) return;
       setState(() {
-        _isLoadingReports = false;
-        _reportsError = 'Could not load waste reports. Tap retry.';
+        _isLoadingIncidents = false;
+        _isLoadingMoreIncidents = false;
+        _incidentsError = 'Could not load waste reports. Tap retry.';
       });
     }
+  }
+
+  List<WasteIncidentMarkerItem> _mergeUniqueById(
+    List<WasteIncidentMarkerItem> existing,
+    List<WasteIncidentMarkerItem> nextPage,
+  ) {
+    final seen = <String>{for (final item in existing) item.id};
+    final merged = List<WasteIncidentMarkerItem>.from(existing);
+    for (final item in nextPage) {
+      if (seen.add(item.id)) {
+        merged.add(item);
+      }
+    }
+    return List<WasteIncidentMarkerItem>.unmodifiable(merged);
   }
 
   Future<void> _fetchCurrentLocation() async {
@@ -177,8 +312,9 @@ class _MapScreenState extends State<MapScreen> {
         _locationStatus = result.status;
         _locationError = null;
       });
-      if (_selectedReport == null) {
+      if (_selectedReport == null && !_userHasInteracted) {
         _mapController.move(target, 15.5);
+        _scheduleViewportRefresh();
       }
       return;
     }
@@ -191,34 +327,102 @@ class _MapScreenState extends State<MapScreen> {
     });
   }
 
+  void _handleTileError(TileImage tile, Object error, StackTrace? stackTrace) {
+    if (!mounted || _hasTileLoadError) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _hasTileLoadError) return;
+      setState(() {
+        _hasTileLoadError = true;
+      });
+    });
+  }
+
+  void _retryTiles() {
+    if (_hasTileLoadError) {
+      setState(() {
+        _hasTileLoadError = false;
+      });
+    }
+    if (!_tileResetController.isClosed) {
+      _tileResetController.add(null);
+    }
+  }
+
+  void _selectBaseLayer(MapBaseLayer layer) {
+    if (_baseLayer == layer && !_hasTileLoadError) return;
+    setState(() {
+      _baseLayer = layer;
+      _hasTileLoadError = false;
+    });
+  }
+
   void _selectCategory(WasteCategory? category) {
     setState(() {
       _selectedCategory = category;
     });
-    _loadReports(category: category);
+    _loadViewportIncidents();
   }
 
-  void _onSelectReportMarker(WasteReport report) {
+  void _openStatusFilterSheet() {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: AppColors.cardSurface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (sheetContext) => MapStatusFilterSheet(
+        currentFilter: _statusFilter,
+        onSelectFilter: (nextFilter) {
+          Navigator.of(sheetContext).pop();
+          setState(() {
+            _statusFilter = nextFilter;
+          });
+          _loadViewportIncidents();
+        },
+      ),
+    );
+  }
+
+  void _onSelectIncidentMarker(WasteIncidentMarkerItem incident) {
+    _userHasInteracted = true;
+    final detailsReport = incident.toDetailsReport();
     setState(() {
-      _selectedReport = report;
+      _selectedReport = detailsReport;
     });
     final currentZoom = _mapController.camera.zoom;
-    _mapController.move(report.latLng, currentZoom < 15.0 ? 15.5 : currentZoom);
+    _mapController.move(incident.latLng, currentZoom < 15.0 ? 15.5 : currentZoom);
+  }
+
+  void _openLegendSheet() {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: AppColors.cardSurface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (_) => const MapLegendSheet(),
+    );
   }
 
   void _zoomBy(double delta) {
+    _userHasInteracted = true;
     final camera = _mapController.camera;
     final nextZoom = (camera.zoom + delta).clamp(3.0, 18.0);
     _mapController.move(camera.center, nextZoom);
+    _scheduleViewportRefresh();
   }
 
   void _recenterOnUser() {
+    _userHasInteracted = false;
     setState(() {
       _selectedReport = null;
     });
     final current = _currentLatLng;
     if (current != null) {
       _mapController.move(current, 16.0);
+      _scheduleViewportRefresh();
     }
     _fetchCurrentLocation();
   }
@@ -245,73 +449,122 @@ class _MapScreenState extends State<MapScreen> {
     final currentLatLng = _currentLatLng;
     final initialCenter =
         widget.focusedReport?.latLng ?? currentLatLng ?? _defaultCenter;
+    final isSatelliteSelected = _baseLayer == MapBaseLayer.satellite;
+    final showSatelliteUnavailable =
+        isSatelliteSelected && !_hasConfiguredSatellite;
+    final attributionText = isSatelliteSelected
+        ? (_hasConfiguredSatellite
+            ? (_effectiveSatelliteAttribution.isNotEmpty
+                ? _effectiveSatelliteAttribution
+                : 'Satellite imagery')
+            : 'Satellite unavailable')
+        : '© OpenStreetMap contributors';
 
     return Stack(
       children: [
-        FlutterMap(
-          mapController: _mapController,
-          options: MapOptions(
-            initialCenter: initialCenter,
-            initialZoom: _defaultZoom,
-            minZoom: 3.0,
-            maxZoom: 18.0,
-            onTap: (_, _) {
-              if (_selectedReport != null) {
-                setState(() {
-                  _selectedReport = null;
-                });
-              }
-            },
-            interactionOptions: const InteractionOptions(
-              flags: InteractiveFlag.all,
+        ColoredBox(
+          color: AppColors.scaffoldBackground,
+          child: FlutterMap(
+            mapController: _mapController,
+            options: MapOptions(
+              initialCenter: initialCenter,
+              initialZoom: _defaultZoom,
+              minZoom: 3.0,
+              maxZoom: 18.0,
+              onMapEvent: (event) {
+                if (event is MapEventMoveStart &&
+                    event.source != MapEventSource.mapController) {
+                  _userHasInteracted = true;
+                } else if (event is MapEventMoveEnd ||
+                    event is MapEventFlingAnimationEnd ||
+                    event is MapEventDoubleTapZoomEnd ||
+                    event is MapEventScrollWheelZoom) {
+                  _scheduleViewportRefresh();
+                }
+              },
+              onTap: (_, _) {
+                if (_selectedReport != null) {
+                  setState(() {
+                    _selectedReport = null;
+                  });
+                }
+              },
+              interactionOptions: const InteractionOptions(
+                flags: InteractiveFlag.all,
+              ),
             ),
-          ),
-          children: [
-            TileLayer(
-              urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-              userAgentPackageName: 'com.example.ecocycle',
-              tileProvider: widget.tileProvider ?? NetworkTileProvider(),
-            ),
-            if (currentLatLng != null)
-              CircleLayer(
-                circles: [
-                  CircleMarker(
-                    point: currentLatLng,
-                    radius: (_coordinates?.accuracyMeters ?? 35)
-                        .clamp(15, 120)
-                        .toDouble(),
-                    useRadiusInMeter: true,
-                    color: AppColors.primaryGreen.withValues(alpha: 0.14),
-                    borderColor: AppColors.primaryGreen.withValues(alpha: 0.45),
-                    borderStrokeWidth: 1.5,
-                  ),
+            children: [
+              if (_baseLayer == MapBaseLayer.standard)
+                TileLayer(
+                  urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                  userAgentPackageName: 'com.example.ecocycle',
+                  tileProvider: _tileProvider,
+                  keepBuffer: 2,
+                  panBuffer: 1,
+                  reset: _tileResetController.stream,
+                  evictErrorTileStrategy:
+                      EvictErrorTileStrategy.notVisibleRespectMargin,
+                  errorTileCallback: _handleTileError,
+                )
+              else if (_hasConfiguredSatellite)
+                TileLayer(
+                  urlTemplate: _effectiveSatelliteUrl,
+                  userAgentPackageName: 'com.example.ecocycle',
+                  tileProvider: _tileProvider,
+                  keepBuffer: 2,
+                  panBuffer: 1,
+                  reset: _tileResetController.stream,
+                  evictErrorTileStrategy:
+                      EvictErrorTileStrategy.notVisibleRespectMargin,
+                  errorTileCallback: _handleTileError,
+                ),
+              if (currentLatLng != null)
+                CircleLayer(
+                  circles: [
+                    CircleMarker(
+                      point: currentLatLng,
+                      radius: (_coordinates?.accuracyMeters ?? 35)
+                          .clamp(15, 120)
+                          .toDouble(),
+                      useRadiusInMeter: true,
+                      color: AppColors.primaryGreen.withValues(alpha: 0.14),
+                      borderColor:
+                          AppColors.primaryGreen.withValues(alpha: 0.45),
+                      borderStrokeWidth: 1.5,
+                    ),
+                  ],
+                ),
+              MarkerLayer(
+                markers: [
+                  for (final incident in _incidents)
+                    Marker(
+                      point: incident.latLng,
+                      width: 52,
+                      height: 52,
+                      alignment: Alignment.topCenter,
+                      child: WasteMapMarker(
+                        report: incident.toDetailsReport(),
+                        reportCount: incident.reportCount,
+                        isSelected: _selectedReport?.id == incident.id ||
+                            _selectedReport?.incidentId == incident.id ||
+                            (incident.linkedReport != null &&
+                                _selectedReport?.id ==
+                                    incident.linkedReport!.id),
+                        onTap: () => _onSelectIncidentMarker(incident),
+                      ),
+                    ),
+                  if (currentLatLng != null)
+                    Marker(
+                      point: currentLatLng,
+                      width: 64,
+                      height: 64,
+                      alignment: Alignment.center,
+                      child: const _CurrentLocationMarker(),
+                    ),
                 ],
               ),
-            MarkerLayer(
-              markers: [
-                for (final report in _reports)
-                  Marker(
-                    point: report.latLng,
-                    width: 48,
-                    height: 50,
-                    alignment: Alignment.topCenter,
-                    child: WasteMapMarker(
-                      report: report,
-                      isSelected: _selectedReport?.id == report.id,
-                      onTap: () => _onSelectReportMarker(report),
-                    ),
-                  ),
-                if (currentLatLng != null)
-                  Marker(
-                    point: currentLatLng,
-                    width: 64,
-                    height: 64,
-                    alignment: Alignment.center,
-                    child: const _CurrentLocationMarker(),
-                  ),
-              ],
-            ),
-          ],
+            ],
+          ),
         ),
         SafeArea(
           child: Padding(
@@ -329,31 +582,66 @@ class _MapScreenState extends State<MapScreen> {
                           isLoadingLocation: _isFetchingLocation,
                           hasLocation: currentLatLng != null,
                           hasLocationError: _locationError != null,
-                          reportCount: _reports.length,
+                          reportCount: _incidents.length,
+                          baseLayerLabel: isSatelliteSelected
+                              ? 'Satellite'
+                              : 'OpenStreetMap',
                           onRefreshTap: () {
+                            _userHasInteracted = false;
                             _fetchCurrentLocation();
-                            _loadReports(category: _selectedCategory);
+                            _loadViewportIncidents();
                           },
+                        ),
+                        const SizedBox(height: 8),
+                        MapLayerControls(
+                          baseLayer: _baseLayer,
+                          statusFilter: _statusFilter,
+                          onSelectBaseLayer: _selectBaseLayer,
+                          onOpenStatusFilter: _openStatusFilterSheet,
+                          onOpenLegend: _openLegendSheet,
                         ),
                         const SizedBox(height: 8),
                         _CategoryFilterBar(
                           selectedCategory: _selectedCategory,
                           onSelectCategory: _selectCategory,
                         ),
-                        if (_isLoadingReports ||
-                            _reportsError != null ||
-                            (!_isLoadingReports && _reports.isEmpty)) ...[
+                        if (showSatelliteUnavailable) ...[
+                          const SizedBox(height: 8),
+                          SatelliteUnavailableBanner(
+                            onSwitchToStandard: () =>
+                                _selectBaseLayer(MapBaseLayer.standard),
+                          ),
+                        ],
+                        if (_hasTileLoadError && !showSatelliteUnavailable) ...[
+                          const SizedBox(height: 8),
+                          _TileErrorBanner(onRetry: _retryTiles),
+                        ],
+                        if (_isLoadingIncidents ||
+                            _incidentsError != null ||
+                            (!_isLoadingIncidents && _incidents.isEmpty) ||
+                            _hasMoreIncidents) ...[
                           const SizedBox(height: 8),
                           _ReportsStatusStrip(
-                            isLoading: _isLoadingReports,
-                            errorMessage: _reportsError,
-                            isEmpty: !_isLoadingReports &&
-                                _reportsError == null &&
-                                _reports.isEmpty,
-                            hasActiveFilter: _selectedCategory != null,
-                            onRetry: () =>
-                                _loadReports(category: _selectedCategory),
-                            onResetFilter: () => _selectCategory(null),
+                            isLoading: _isLoadingIncidents,
+                            errorMessage: _incidentsError,
+                            isEmpty: !_isLoadingIncidents &&
+                                _incidentsError == null &&
+                                _incidents.isEmpty,
+                            hasMore: _hasMoreIncidents && _incidentsError == null,
+                            isLoadingMore: _isLoadingMoreIncidents,
+                            loadedCount: _incidents.length,
+                            hasActiveFilter: _selectedCategory != null ||
+                                !_statusFilter.isDefault,
+                            onRetry: () => _loadViewportIncidents(),
+                            onLoadMore: () =>
+                                _loadViewportIncidents(loadNextPage: true),
+                            onResetFilter: () {
+                              setState(() {
+                                _selectedCategory = null;
+                                _statusFilter = const MapStatusFilter.all();
+                              });
+                              _loadViewportIncidents();
+                            },
                           ),
                         ],
                       ],
@@ -391,7 +679,7 @@ class _MapScreenState extends State<MapScreen> {
                                         report: selected,
                                         reportService: _reportService,
                                         locationService: widget.locationService,
-                                        mapTileProvider: widget.tileProvider,
+                                        mapTileProvider: _tileProvider,
                                         onOpenOnMap: (_) =>
                                             Navigator.of(detailsContext).pop(),
                                       ),
@@ -410,6 +698,7 @@ class _MapScreenState extends State<MapScreen> {
                             coordinates: _coordinates,
                             isLoading: _isFetchingLocation,
                             errorMessage: _locationError,
+                            attributionText: attributionText,
                             onRetry: _fetchCurrentLocation,
                             onOpenSettings: _openSettingsCallback(),
                             settingsLabel: _settingsButtonLabel(),
@@ -421,6 +710,56 @@ class _MapScreenState extends State<MapScreen> {
           ),
         ),
       ],
+    );
+  }
+}
+
+class _TileErrorBanner extends StatelessWidget {
+  const _TileErrorBanner({required this.onRetry});
+
+  final VoidCallback onRetry;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      decoration: BoxDecoration(
+        color: AppColors.alertCoralBg,
+        borderRadius: BorderRadius.circular(14),
+      ),
+      child: Row(
+        children: [
+          const Icon(
+            Icons.wifi_off_rounded,
+            size: 16,
+            color: AppColors.alertCoral,
+          ),
+          const SizedBox(width: 8),
+          const Expanded(
+            child: Text(
+              'Map tiles failed to load. Check your network connection.',
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+                color: AppColors.alertCoral,
+              ),
+            ),
+          ),
+          TextButton(
+            onPressed: onRetry,
+            style: TextButton.styleFrom(
+              foregroundColor: AppColors.alertCoral,
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+              minimumSize: Size.zero,
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ),
+            child: const Text(
+              'Retry',
+              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
@@ -534,16 +873,24 @@ class _ReportsStatusStrip extends StatelessWidget {
     required this.isLoading,
     required this.errorMessage,
     required this.isEmpty,
+    required this.hasMore,
+    required this.isLoadingMore,
+    required this.loadedCount,
     required this.hasActiveFilter,
     required this.onRetry,
+    required this.onLoadMore,
     required this.onResetFilter,
   });
 
   final bool isLoading;
   final String? errorMessage;
   final bool isEmpty;
+  final bool hasMore;
+  final bool isLoadingMore;
+  final int loadedCount;
   final bool hasActiveFilter;
   final VoidCallback onRetry;
+  final VoidCallback onLoadMore;
   final VoidCallback onResetFilter;
 
   @override
@@ -672,6 +1019,47 @@ class _ReportsStatusStrip extends StatelessWidget {
       );
     }
 
+    if (hasMore) {
+      return Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+        decoration: BoxDecoration(
+          color: Colors.white.withValues(alpha: 0.96),
+          borderRadius: BorderRadius.circular(999),
+          border: Border.all(color: AppColors.subtleDivider),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              'Showing $loadedCount in view',
+              style: const TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w600,
+                color: AppColors.textSecondary,
+              ),
+            ),
+            const SizedBox(width: 8),
+            TextButton(
+              onPressed: isLoadingMore ? null : onLoadMore,
+              style: TextButton.styleFrom(
+                foregroundColor: AppColors.primaryGreen,
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                minimumSize: Size.zero,
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              ),
+              child: Text(
+                isLoadingMore ? 'Loading...' : 'Load More',
+                style: const TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
     return const SizedBox.shrink();
   }
 }
@@ -728,6 +1116,7 @@ class _MapHeaderCard extends StatelessWidget {
     required this.hasLocation,
     required this.hasLocationError,
     required this.reportCount,
+    required this.baseLayerLabel,
     required this.onRefreshTap,
   });
 
@@ -735,6 +1124,7 @@ class _MapHeaderCard extends StatelessWidget {
   final bool hasLocation;
   final bool hasLocationError;
   final int reportCount;
+  final String baseLayerLabel;
   final VoidCallback onRefreshTap;
 
   @override
@@ -787,7 +1177,7 @@ class _MapHeaderCard extends StatelessWidget {
                   ),
                 ),
                 Text(
-                  '$reportCount reports • OpenStreetMap',
+                  '$reportCount reports • $baseLayerLabel',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
@@ -960,6 +1350,7 @@ class _LocationDetailsCard extends StatelessWidget {
     required this.coordinates,
     required this.isLoading,
     required this.errorMessage,
+    required this.attributionText,
     required this.onRetry,
     required this.onOpenSettings,
     required this.settingsLabel,
@@ -968,6 +1359,7 @@ class _LocationDetailsCard extends StatelessWidget {
   final GpsCoordinates? coordinates;
   final bool isLoading;
   final String? errorMessage;
+  final String attributionText;
   final VoidCallback onRetry;
   final VoidCallback? onOpenSettings;
   final String settingsLabel;
@@ -975,6 +1367,7 @@ class _LocationDetailsCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final hasCoordinates = coordinates != null;
+    final accuracyMeters = coordinates?.accuracyMeters;
 
     return Container(
       padding: const EdgeInsets.all(14),
@@ -1064,6 +1457,7 @@ class _LocationDetailsCard extends StatelessWidget {
           Row(
             children: [
               Expanded(
+                flex: 3,
                 child: Text(
                   isLoading
                       ? 'Fetching your current GPS position...'
@@ -1077,13 +1471,40 @@ class _LocationDetailsCard extends StatelessWidget {
                   ),
                 ),
               ),
+              if (accuracyMeters != null) ...[
+                const SizedBox(width: 6),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 7,
+                    vertical: 2,
+                  ),
+                  decoration: BoxDecoration(
+                    color: AppColors.mintSurface,
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Text(
+                    '±${accuracyMeters}m',
+                    style: const TextStyle(
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w700,
+                      color: AppColors.deepForest,
+                    ),
+                  ),
+                ),
+              ],
               const SizedBox(width: 8),
-              const Text(
-                '© OpenStreetMap',
-                style: TextStyle(
-                  fontSize: 10.5,
-                  fontWeight: FontWeight.w500,
-                  color: AppColors.textMuted,
+              Flexible(
+                flex: 2,
+                child: Text(
+                  attributionText,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.right,
+                  style: const TextStyle(
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w500,
+                    color: AppColors.textMuted,
+                  ),
                 ),
               ),
             ],

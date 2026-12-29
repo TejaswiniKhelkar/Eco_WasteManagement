@@ -1,8 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../config/supabase_config.dart';
 import '../models/report_waste_models.dart';
 import '../models/waste_report.dart';
+import '../services/authority_discovery_service.dart';
 import '../services/camera_service.dart';
 import '../services/geocoding_service.dart';
 import '../services/image_compression_service.dart';
@@ -12,6 +15,7 @@ import '../theme/app_theme.dart';
 import '../utils/report_formatters.dart';
 import '../widgets/design_system/design_system.dart';
 import '../widgets/report_waste/location_capture_card.dart';
+import '../widgets/report_waste/nearby_authorities_card.dart';
 import '../widgets/report_waste/photo_evidence_card.dart';
 import '../widgets/report_waste/report_description_card.dart';
 import '../widgets/report_waste/submit_report_button.dart';
@@ -32,6 +36,7 @@ class ReportWasteScreen extends StatefulWidget {
     this.locationService = const GeolocatorLocationService(),
     this.geocodingService = const PlacemarkGeocodingService(),
     this.reportService,
+    this.authorityDiscoveryService,
     this.autoCaptureLocation = true,
     this.mapTileProvider,
   });
@@ -45,6 +50,7 @@ class ReportWasteScreen extends StatefulWidget {
   final LocationService locationService;
   final GeocodingService geocodingService;
   final WasteReportService? reportService;
+  final AuthorityDiscoveryService? authorityDiscoveryService;
   final bool autoCaptureLocation;
   final TileProvider? mapTileProvider;
 
@@ -57,6 +63,7 @@ class _ReportWasteScreenState extends State<ReportWasteScreen> {
 
   late final CameraService _cameraService;
   late final WasteReportService _reportService;
+  late final AuthorityDiscoveryService _authorityDiscoveryService;
 
   WasteCategory _selectedCategory = WasteCategory.plastic;
   ReportPhotoAttachment? _attachedPhoto;
@@ -68,9 +75,14 @@ class _ReportWasteScreenState extends State<ReportWasteScreen> {
 
   bool _isFetchingLocation = false;
   bool _isResolvingAddress = false;
+  bool _isLocationConfirmed = false;
   LocationStatus? _locationStatus;
   String? _locationErrorMessage;
   int _locationRequestSequence = 0;
+
+  bool _isDiscoveringAuthorities = false;
+  AuthorityDiscoveryResult? _authorityResult;
+  int _authorityRequestSequence = 0;
 
   bool _isSubmitting = false;
 
@@ -79,6 +91,12 @@ class _ReportWasteScreenState extends State<ReportWasteScreen> {
     super.initState();
     _cameraService = widget.cameraService ?? ImagePickerCameraService();
     _reportService = widget.reportService ?? SampleWasteReportService();
+    _authorityDiscoveryService = widget.authorityDiscoveryService ??
+        (SupabaseConfig.isConfigured
+            ? SupabaseAuthorityDiscoveryService(
+                client: Supabase.instance.client,
+              )
+            : const UnconfiguredAuthorityDiscoveryService());
     if (widget.autoCaptureLocation) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) {
@@ -203,15 +221,23 @@ class _ReportWasteScreenState extends State<ReportWasteScreen> {
       setState(() {
         _isResolvingAddress = false;
         _coordinates = overridden;
+        _isLocationConfirmed = overridden.isValid;
         _locationStatus = LocationStatus.success;
         _locationErrorMessage = null;
       });
+      if (overridden.isValid) {
+        _discoverNearbyAuthorities(overridden);
+      }
       return;
     }
 
+    _authorityRequestSequence++;
     setState(() {
       _isFetchingLocation = true;
       _isResolvingAddress = false;
+      _isLocationConfirmed = false;
+      _isDiscoveringAuthorities = false;
+      _authorityResult = null;
       _locationErrorMessage = null;
     });
 
@@ -226,6 +252,7 @@ class _ReportWasteScreenState extends State<ReportWasteScreen> {
       setState(() {
         _isFetchingLocation = false;
         _isResolvingAddress = false;
+        _isLocationConfirmed = _coordinates?.isValid ?? false;
         _locationStatus = result.status;
         _locationErrorMessage = message;
       });
@@ -245,10 +272,12 @@ class _ReportWasteScreenState extends State<ReportWasteScreen> {
       _isFetchingLocation = false;
       _isResolvingAddress = true;
       _coordinates = captured;
+      _isLocationConfirmed = true;
       _locationStatus = result.status;
       _locationErrorMessage = null;
     });
     ScaffoldMessenger.of(context).hideCurrentSnackBar();
+    _discoverNearbyAuthorities(captured);
 
     final resolvedAddress = await widget.geocodingService.reverseGeocode(
       latitude: captured.latitude,
@@ -262,6 +291,40 @@ class _ReportWasteScreenState extends State<ReportWasteScreen> {
         _coordinates = captured.copyWith(address: resolvedAddress);
       }
     });
+  }
+
+  Future<void> _discoverNearbyAuthorities([GpsCoordinates? target]) async {
+    final coordinates = target ?? _coordinates;
+    if (coordinates == null || !coordinates.isValid || !_isLocationConfirmed) {
+      return;
+    }
+
+    final requestId = ++_authorityRequestSequence;
+    setState(() {
+      _isDiscoveringAuthorities = true;
+    });
+
+    final discoveryResult =
+        await _authorityDiscoveryService.discoverNearbyAuthorities(
+      latitude: coordinates.latitude,
+      longitude: coordinates.longitude,
+      radiusMeters: 20000,
+    );
+
+    if (!mounted || requestId != _authorityRequestSequence) return;
+    setState(() {
+      _isDiscoveringAuthorities = false;
+      _authorityResult = discoveryResult;
+    });
+  }
+
+  void _handleConfirmLocation() {
+    final coordinates = _coordinates;
+    if (coordinates == null || !coordinates.isValid) return;
+    setState(() {
+      _isLocationConfirmed = true;
+    });
+    _discoverNearbyAuthorities(coordinates);
   }
 
   String _settingsLabelForStatus(LocationStatus? status) {
@@ -330,9 +393,13 @@ class _ReportWasteScreenState extends State<ReportWasteScreen> {
       widget.onSubmitDraft?.call(draft);
 
       _locationRequestSequence++;
+      _authorityRequestSequence++;
       setState(() {
         _isSubmitting = false;
         _isResolvingAddress = false;
+        _isLocationConfirmed = false;
+        _isDiscoveringAuthorities = false;
+        _authorityResult = null;
         _attachedPhoto = null;
         _coordinates = null;
         _descriptionController.clear();
@@ -655,6 +722,8 @@ class _ReportWasteScreenState extends State<ReportWasteScreen> {
                   coordinates: _coordinates,
                   isLoading: _isFetchingLocation,
                   isResolvingAddress: _isResolvingAddress,
+                  isConfirmed: _isLocationConfirmed,
+                  onConfirmLocation: _handleConfirmLocation,
                   errorMessage: _locationErrorMessage,
                   isPermanentlyDenied:
                       _locationStatus == LocationStatus.permissionDeniedForever,
@@ -665,15 +734,32 @@ class _ReportWasteScreenState extends State<ReportWasteScreen> {
                 ),
               );
 
-              final descriptionCard = EcoEntranceTransition(
+              final authoritiesCard = EcoEntranceTransition(
                 order: 3,
+                child: NearbyAuthoritiesCard(
+                  hasValidCoordinates: draft.hasValidCoordinates,
+                  isLocationConfirmed: _isLocationConfirmed,
+                  isLoading: _isDiscoveringAuthorities,
+                  result: _authorityResult,
+                  onRetry: () {
+                    if (!_isLocationConfirmed) {
+                      _handleConfirmLocation();
+                    } else {
+                      _discoverNearbyAuthorities();
+                    }
+                  },
+                ),
+              );
+
+              final descriptionCard = EcoEntranceTransition(
+                order: 4,
                 child: ReportDescriptionCard(
                   controller: _descriptionController,
                 ),
               );
 
               final submitButton = EcoEntranceTransition(
-                order: 4,
+                order: 5,
                 child: SubmitReportButton(
                   isReady: draft.isReadyToSubmit,
                   isSubmitting: _isSubmitting,
@@ -704,6 +790,8 @@ class _ReportWasteScreenState extends State<ReportWasteScreen> {
                                     photoCard,
                                     const SizedBox(height: 16),
                                     locationCard,
+                                    const SizedBox(height: 16),
+                                    authoritiesCard,
                                   ],
                                 ),
                               ),
@@ -732,6 +820,8 @@ class _ReportWasteScreenState extends State<ReportWasteScreen> {
                               categoryCard,
                               const SizedBox(height: 16),
                               locationCard,
+                              const SizedBox(height: 16),
+                              authoritiesCard,
                               const SizedBox(height: 16),
                               descriptionCard,
                               const SizedBox(height: 22),
