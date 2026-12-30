@@ -1,7 +1,10 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_map/flutter_map.dart';
 
+import '../models/auth_models.dart';
 import '../models/home_models.dart';
 import '../services/location_service.dart';
+import '../services/notification_service.dart';
 import '../services/waste_report_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/cleanliness_overview_card.dart';
@@ -11,6 +14,7 @@ import '../widgets/nearby_hotspots_section.dart';
 import '../widgets/recent_reports_section.dart';
 import '../widgets/report_waste_button.dart';
 import '../widgets/waste_tips_section.dart';
+import 'notifications/notification_center_screen.dart';
 import 'report_waste_screen.dart';
 import 'segregation_guide_screen.dart';
 
@@ -24,12 +28,18 @@ class HomeScreen extends StatefulWidget {
     this.reportService,
     this.locationService = const GeolocatorLocationService(),
     this.userName = 'Maya',
+    this.notificationService,
+    this.session,
+    this.mapTileProvider,
   });
 
   final ValueChanged<int> onNavigateToTab;
   final WasteReportService? reportService;
   final LocationService locationService;
   final String userName;
+  final NotificationService? notificationService;
+  final AuthUserSession? session;
+  final TileProvider? mapTileProvider;
 
   @override
   State<HomeScreen> createState() => _HomeScreenState();
@@ -60,6 +70,25 @@ class _HomeScreenState extends State<HomeScreen> {
     Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (_) => const SegregationGuideScreen(),
+      ),
+    );
+  }
+
+  void _openNotifications() {
+    final notif = widget.notificationService;
+    if (notif == null) {
+      _showMessage('Sign in to view live incident & report notifications.');
+      return;
+    }
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => NotificationCenterScreen(
+          session: widget.session,
+          notificationService: notif,
+          reportService: widget.reportService,
+          locationService: widget.locationService,
+          mapTileProvider: widget.mapTileProvider,
+        ),
       ),
     );
   }
@@ -127,13 +156,22 @@ class _HomeScreenState extends State<HomeScreen> {
                         children: [
                           EcoEntranceTransition(
                             order: 0,
-                            child: HomeHeader(
-                              userName: widget.userName,
-                              districtName: overview.zoneName,
-                              onNotificationTap: () => _showMessage(
-                                'All neighborhood pickup alerts are up to date.',
-                              ),
-                            ),
+                            child: widget.notificationService != null
+                                ? ValueListenableBuilder<int>(
+                                    valueListenable:
+                                        widget.notificationService!.unreadCount,
+                                    builder: (context, count, _) => HomeHeader(
+                                      userName: widget.userName,
+                                      districtName: overview.zoneName,
+                                      unreadNotificationCount: count,
+                                      onNotificationTap: _openNotifications,
+                                    ),
+                                  )
+                                : HomeHeader(
+                                    userName: widget.userName,
+                                    districtName: overview.zoneName,
+                                    onNotificationTap: _openNotifications,
+                                  ),
                           ),
                           const SizedBox(height: 12),
                           if (isWideLayout)

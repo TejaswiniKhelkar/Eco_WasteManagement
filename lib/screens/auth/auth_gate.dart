@@ -1,14 +1,24 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../../config/supabase_config.dart';
 import '../../services/auth_controller.dart';
 import '../../services/auth_service.dart';
+import '../../services/incident_operations_service.dart';
+import '../../services/local_notification_service.dart';
 import '../../services/location_service.dart';
+import '../../services/notification_service.dart';
+import '../../services/supabase_incident_operations_service.dart';
+import '../../services/supabase_notification_service.dart';
 import '../../services/ward_analytics_service.dart';
 import '../../services/ward_trends_service.dart';
 import '../../services/waste_report_service.dart';
 import '../cleanliness_dashboard_screen.dart';
 import '../main_shell.dart';
+import '../notifications/notification_center_screen.dart';
+import '../operations/authority_dashboard_screen.dart';
+import '../operations/collection_team_workspace_screen.dart';
 import 'auth_screen.dart';
 import 'auth_status_screens.dart';
 
@@ -23,6 +33,8 @@ class AuthGate extends StatefulWidget {
     this.mapTileProvider,
     this.wardAnalyticsService,
     this.wardTrendsService,
+    this.incidentOperationsService,
+    this.notificationService,
   });
 
   final AuthService authService;
@@ -31,6 +43,8 @@ class AuthGate extends StatefulWidget {
   final TileProvider? mapTileProvider;
   final WardAnalyticsService? wardAnalyticsService;
   final WardTrendsService? wardTrendsService;
+  final IncidentOperationsService? incidentOperationsService;
+  final NotificationService? notificationService;
 
   @override
   State<AuthGate> createState() => _AuthGateState();
@@ -38,13 +52,21 @@ class AuthGate extends StatefulWidget {
 
 class _AuthGateState extends State<AuthGate> {
   late final AuthController _controller;
+  late final NotificationService _notificationService;
+  late final bool _ownsNotificationService;
   bool _allowCitizenWorkspaceSwitch = false;
   AuthLifecycleState? _lastState;
+  String? _lastNotifUserId;
 
   @override
   void initState() {
     super.initState();
     _controller = AuthController(authService: widget.authService);
+    _ownsNotificationService = widget.notificationService == null;
+    _notificationService = widget.notificationService ??
+        ((SupabaseConfig.isConfigured && widget.reportService == null)
+            ? SupabaseNotificationService(client: Supabase.instance.client)
+            : LocalNotificationService());
     _lastState = _controller.state;
     _controller.addListener(_onControllerChanged);
     _controller.initialize();
@@ -54,12 +76,32 @@ class _AuthGateState extends State<AuthGate> {
   void dispose() {
     _controller.removeListener(_onControllerChanged);
     _controller.dispose();
+    if (_ownsNotificationService) {
+      _notificationService.disposeService();
+    } else {
+      _notificationService.initializeForSession(null);
+    }
     super.dispose();
   }
 
   void _onControllerChanged() {
     if (!mounted) return;
     final nextState = _controller.state;
+
+    // Immediately sync notification & realtime subscriptions with auth state.
+    if (nextState == AuthLifecycleState.authenticated &&
+        _controller.session != null &&
+        _controller.session!.resolveAuthorizationError() == null) {
+      final session = _controller.session!;
+      if (_lastNotifUserId != session.userId) {
+        _lastNotifUserId = session.userId;
+        _notificationService.initializeForSession(session);
+      }
+    } else if (nextState != AuthLifecycleState.authenticated &&
+        _lastNotifUserId != null) {
+      _lastNotifUserId = null;
+      _notificationService.initializeForSession(null);
+    }
 
     // Immediately evict pushed protected routes (e.g. ReportWasteScreen,
     // WasteReportDetailsScreen) if the user logs out, expires, or loses auth.
@@ -132,13 +174,70 @@ class _AuthGateState extends State<AuthGate> {
             reportService: widget.reportService,
             mapTileProvider: widget.mapTileProvider,
             authController: _controller,
+            notificationService: _notificationService,
           );
         }
+
+        final opsService = widget.incidentOperationsService ??
+            ((SupabaseConfig.isConfigured && widget.reportService == null)
+                ? SupabaseIncidentOperationsService(
+                    client: Supabase.instance.client,
+                  )
+                : null);
 
         return PrivilegedWorkspaceScreen(
           key: ValueKey<String>('privileged_shell_${session.userId}'),
           session: session,
           controller: _controller,
+          notificationService: _notificationService,
+          onOpenNotifications: () {
+            Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (_) => NotificationCenterScreen(
+                  session: session,
+                  notificationService: _notificationService,
+                  operationsService: opsService,
+                  reportService: widget.reportService,
+                  locationService: widget.locationService,
+                  mapTileProvider: widget.mapTileProvider,
+                ),
+              ),
+            );
+          },
+          onOpenAuthorityDashboard:
+              (session.isSuperAdmin || session.isMunicipalAuthority)
+                  ? () {
+                      Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) => AuthorityDashboardScreen(
+                            session: session,
+                            operationsService: opsService,
+                            notificationService: _notificationService,
+                            reportService: widget.reportService,
+                            locationService: widget.locationService,
+                            mapTileProvider: widget.mapTileProvider,
+                          ),
+                        ),
+                      );
+                    }
+                  : null,
+          onOpenCollectionWorkspace:
+              (session.isSuperAdmin || session.isCollectionTeam)
+                  ? () {
+                      Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) => CollectionTeamWorkspaceScreen(
+                            session: session,
+                            operationsService: opsService,
+                            notificationService: _notificationService,
+                            reportService: widget.reportService,
+                            locationService: widget.locationService,
+                            mapTileProvider: widget.mapTileProvider,
+                          ),
+                        ),
+                      );
+                    }
+                  : null,
           onOpenCleanlinessDashboard: () {
             Navigator.of(context).push(
               MaterialPageRoute<void>(

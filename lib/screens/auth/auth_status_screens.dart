@@ -2,9 +2,11 @@ import 'package:flutter/material.dart';
 
 import '../../services/auth_controller.dart';
 import '../../services/auth_service.dart';
+import '../../services/notification_service.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/design_system/design_system.dart';
 import '../../widgets/ecocycle_logo.dart';
+import '../../widgets/notifications/notification_bell_button.dart';
 
 /// Shown while restoring a persisted session or verifying profile & roles.
 class AuthLoadingScreen extends StatelessWidget {
@@ -147,21 +149,29 @@ class AuthFailureScreen extends StatelessWidget {
   }
 }
 
-/// Authorized role notice screen for Municipal Authority, Collection Team, and
-/// Founder / Super Admin accounts until their operational dashboards are built.
+/// Authorized role workspace hub for Municipal Authority, Collection Team, and
+/// Founder / Super Admin accounts.
 class PrivilegedWorkspaceScreen extends StatelessWidget {
   const PrivilegedWorkspaceScreen({
     super.key,
     required this.session,
     required this.controller,
+    this.notificationService,
+    this.onOpenNotifications,
     this.onOpenCitizenMode,
     this.onOpenCleanlinessDashboard,
+    this.onOpenAuthorityDashboard,
+    this.onOpenCollectionWorkspace,
   });
 
   final AuthUserSession session;
   final AuthController controller;
+  final NotificationService? notificationService;
+  final VoidCallback? onOpenNotifications;
   final VoidCallback? onOpenCitizenMode;
   final VoidCallback? onOpenCleanlinessDashboard;
+  final VoidCallback? onOpenAuthorityDashboard;
+  final VoidCallback? onOpenCollectionWorkspace;
 
   @override
   Widget build(BuildContext context) {
@@ -189,6 +199,11 @@ class PrivilegedWorkspaceScreen extends StatelessWidget {
           child: EcoCycleLogo(markSize: 32, showTagline: false),
         ),
         actions: [
+          if (notificationService != null && onOpenNotifications != null)
+            NotificationBellButton(
+              notificationService: notificationService!,
+              onPressed: onOpenNotifications!,
+            ),
           TextButton.icon(
             onPressed: controller.isBusy ? null : controller.signOut,
             icon: const Icon(Icons.logout_rounded, size: 18),
@@ -302,8 +317,40 @@ class PrivilegedWorkspaceScreen extends StatelessWidget {
                           ),
                       ],
                       const SizedBox(height: 20),
-                      if (onOpenCleanlinessDashboard != null) ...[
+                      if (onOpenAuthorityDashboard != null) ...[
                         FilledButton.icon(
+                          key: const ValueKey(
+                            'open_authority_operations_button',
+                          ),
+                          onPressed: onOpenAuthorityDashboard,
+                          icon: const Icon(
+                            Icons.admin_panel_settings_outlined,
+                            size: 19,
+                          ),
+                          label: const Text(
+                            'Open Municipal Authority Operations',
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                      ],
+                      if (onOpenCollectionWorkspace != null) ...[
+                        FilledButton.icon(
+                          key: const ValueKey(
+                            'open_collection_workspace_button',
+                          ),
+                          onPressed: onOpenCollectionWorkspace,
+                          icon: const Icon(
+                            Icons.local_shipping_outlined,
+                            size: 19,
+                          ),
+                          label: const Text(
+                            'Open Collection Team Workspace',
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                      ],
+                      if (onOpenCleanlinessDashboard != null) ...[
+                        OutlinedButton.icon(
                           key: const ValueKey(
                             'open_cleanliness_dashboard_button',
                           ),

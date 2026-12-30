@@ -1,8 +1,12 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
+import '../models/notification_models.dart';
 import '../models/report_waste_models.dart';
 import '../models/waste_report.dart';
 import '../models/waste_report_query.dart';
+import '../services/notification_service.dart';
 import '../services/waste_report_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/reports/report_filter_controls.dart';
@@ -20,11 +24,13 @@ class ReportsScreen extends StatefulWidget {
     required this.onViewReportOnMap,
     this.reportService,
     this.referenceDate,
+    this.notificationService,
   });
 
   final ValueChanged<WasteReport> onViewReportOnMap;
   final WasteReportService? reportService;
   final DateTime? referenceDate;
+  final NotificationService? notificationService;
 
   @override
   State<ReportsScreen> createState() => _ReportsScreenState();
@@ -33,6 +39,7 @@ class ReportsScreen extends StatefulWidget {
 class _ReportsScreenState extends State<ReportsScreen> {
   late final WasteReportService _reportService;
   final TextEditingController _searchController = TextEditingController();
+  StreamSubscription<IncidentRealtimeEvent>? _realtimeSub;
 
   WasteReportQuery _query = const WasteReportQuery();
   List<WasteReport> _reports = const [];
@@ -45,11 +52,15 @@ class _ReportsScreenState extends State<ReportsScreen> {
     super.initState();
     _reportService = widget.reportService ?? SampleWasteReportService();
     _reportService.changes.addListener(_onReportsChanged);
+    _realtimeSub = widget.notificationService?.incidentUpdates.listen((_) {
+      if (mounted) _loadReports();
+    });
     _loadReports();
   }
 
   @override
   void dispose() {
+    _realtimeSub?.cancel();
     _reportService.changes.removeListener(_onReportsChanged);
     _searchController.dispose();
     super.dispose();

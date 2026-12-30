@@ -6,6 +6,7 @@ import '../config/supabase_config.dart';
 import '../models/waste_report.dart';
 import '../services/auth_controller.dart';
 import '../services/location_service.dart';
+import '../services/notification_service.dart';
 import '../services/supabase_waste_report_service.dart';
 import '../services/waste_report_service.dart';
 import '../theme/app_theme.dart';
@@ -24,12 +25,14 @@ class MainShell extends StatefulWidget {
     this.reportService,
     this.mapTileProvider,
     this.authController,
+    this.notificationService,
   });
 
   final LocationService locationService;
   final WasteReportService? reportService;
   final TileProvider? mapTileProvider;
   final AuthController? authController;
+  final NotificationService? notificationService;
 
   @override
   State<MainShell> createState() => _MainShellState();
@@ -79,6 +82,9 @@ class _MainShellState extends State<MainShell> {
           reportService: _reportService,
           locationService: widget.locationService,
           userName: citizenName,
+          notificationService: widget.notificationService,
+          session: activeController?.session,
+          mapTileProvider: widget.mapTileProvider,
         ),
       ),
       if (_mountedTabs.contains(1))
@@ -99,6 +105,7 @@ class _MainShellState extends State<MainShell> {
           enabled: _selectedIndex == 2,
           child: ReportsScreen(
             reportService: _reportService,
+            notificationService: widget.notificationService,
             onViewReportOnMap: _openReportOnMap,
           ),
         )

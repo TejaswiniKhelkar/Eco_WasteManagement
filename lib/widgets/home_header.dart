@@ -12,11 +12,13 @@ class HomeHeader extends StatelessWidget {
     required this.userName,
     required this.districtName,
     required this.onNotificationTap,
+    this.unreadNotificationCount = 0,
   });
 
   final String userName;
   final String districtName;
   final VoidCallback onNotificationTap;
+  final int unreadNotificationCount;
 
   @override
   Widget build(BuildContext context) {
@@ -59,22 +61,53 @@ class HomeHeader extends StatelessWidget {
                             size: 22,
                             color: AppColors.deepForest,
                           ),
-                          Positioned(
-                            top: 1,
-                            right: 1,
-                            child: Container(
-                              width: 8,
-                              height: 8,
-                              decoration: BoxDecoration(
-                                color: AppColors.vibrantEmerald,
-                                shape: BoxShape.circle,
-                                border: Border.all(
-                                  color: Colors.white,
-                                  width: 1.5,
+                          if (unreadNotificationCount > 0)
+                            Positioned(
+                              top: -5,
+                              right: -5,
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 4,
+                                  vertical: 1,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: AppColors.alertCoral,
+                                  borderRadius:
+                                      BorderRadius.circular(AppRadii.pill),
+                                  border: Border.all(
+                                    color: Colors.white,
+                                    width: 1.4,
+                                  ),
+                                ),
+                                child: Text(
+                                  unreadNotificationCount > 99
+                                      ? '99+'
+                                      : '$unreadNotificationCount',
+                                  style: const TextStyle(
+                                    fontSize: 9.5,
+                                    fontWeight: FontWeight.w800,
+                                    color: Colors.white,
+                                  ),
+                                ),
+                              ),
+                            )
+                          else
+                            Positioned(
+                              top: 1,
+                              right: 1,
+                              child: Container(
+                                width: 8,
+                                height: 8,
+                                decoration: BoxDecoration(
+                                  color: AppColors.vibrantEmerald,
+                                  shape: BoxShape.circle,
+                                  border: Border.all(
+                                    color: Colors.white,
+                                    width: 1.5,
+                                  ),
                                 ),
                               ),
                             ),
-                          ),
                         ],
                       ),
                     ),
