@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -13,6 +14,7 @@ import '../services/location_service.dart';
 import '../services/waste_report_service.dart';
 import '../theme/app_theme.dart';
 import '../utils/report_formatters.dart';
+import '../utils/web_camera_capture.dart';
 import '../widgets/design_system/design_system.dart';
 import '../widgets/report_waste/location_capture_card.dart';
 import '../widgets/report_waste/nearby_authorities_card.dart';
@@ -39,6 +41,8 @@ class ReportWasteScreen extends StatefulWidget {
     this.authorityDiscoveryService,
     this.autoCaptureLocation = true,
     this.mapTileProvider,
+    this.webCameraCapture,
+    this.isWebOverride,
   });
 
   final ReportPhotoAttachment? Function(PhotoSource source)? onPickPhoto;
@@ -53,6 +57,8 @@ class ReportWasteScreen extends StatefulWidget {
   final AuthorityDiscoveryService? authorityDiscoveryService;
   final bool autoCaptureLocation;
   final TileProvider? mapTileProvider;
+  final Future<PhotoPickResult> Function(BuildContext context)? webCameraCapture;
+  final bool? isWebOverride;
 
   @override
   State<ReportWasteScreen> createState() => _ReportWasteScreenState();
@@ -65,7 +71,8 @@ class _ReportWasteScreenState extends State<ReportWasteScreen> {
   late final WasteReportService _reportService;
   late final AuthorityDiscoveryService _authorityDiscoveryService;
 
-  WasteCategory _selectedCategory = WasteCategory.plastic;
+  Set<WasteCategory> _selectedCategories = <WasteCategory>{};
+  String? _categoryErrorMessage;
   ReportPhotoAttachment? _attachedPhoto;
   GpsCoordinates? _coordinates;
 
@@ -114,7 +121,7 @@ class _ReportWasteScreenState extends State<ReportWasteScreen> {
   }
 
   WasteReportDraft get _currentDraft => WasteReportDraft(
-        category: _selectedCategory,
+        categories: _selectedCategories.toList(growable: false),
         photo: _attachedPhoto,
         coordinates: _coordinates,
         description: _descriptionController.text,
@@ -139,8 +146,27 @@ class _ReportWasteScreenState extends State<ReportWasteScreen> {
       _isPhotoPermissionDenied = false;
     });
 
-    final pickResult = await _cameraService.pickPhoto(source);
+    final useWebCamera =
+        source == PhotoSource.camera &&
+        (widget.isWebOverride ?? kIsWeb) &&
+        (widget.cameraService == null || widget.webCameraCapture != null);
+
+    final pickResult = useWebCamera
+        ? await (widget.webCameraCapture ?? openWebCameraCaptureDialog)(context)
+        : await _cameraService.pickPhoto(source);
     if (!mounted) return;
+
+    // If user switched directly to gallery upload inside the browser camera modal,
+    // clear busy state and launch gallery upload seamlessly.
+    if (useWebCamera &&
+        pickResult.status == PhotoPickStatus.cameraUnavailable &&
+        (pickResult.message ?? '').contains('Switched to image upload fallback')) {
+      setState(() {
+        _isProcessingPhoto = false;
+      });
+      await _handlePickPhoto(PhotoSource.gallery);
+      return;
+    }
 
     if (pickResult.status == PhotoPickStatus.cancelled) {
       setState(() {
@@ -155,15 +181,18 @@ class _ReportWasteScreenState extends State<ReportWasteScreen> {
       setState(() {
         _isProcessingPhoto = false;
         _photoErrorMessage = message;
-        _isPhotoPermissionDenied =
-            pickResult.status == PhotoPickStatus.permissionDenied;
+        _isPhotoPermissionDenied = pickResult.isPermissionIssue;
       });
       _showMessage(
         message,
-        actionLabel: _isPhotoPermissionDenied ? 'App Settings' : null,
+        actionLabel: _isPhotoPermissionDenied
+            ? 'App Settings'
+            : (source == PhotoSource.camera ? 'Use Gallery' : null),
         onAction: _isPhotoPermissionDenied
             ? () => _cameraService.openAppSettings()
-            : null,
+            : (source == PhotoSource.camera
+                ? () => _handlePickPhoto(PhotoSource.gallery)
+                : null),
       );
       return;
     }
@@ -369,25 +398,54 @@ class _ReportWasteScreenState extends State<ReportWasteScreen> {
       );
   }
 
+  void _toggleCategory(WasteCategory category) {
+    setState(() {
+      if (_selectedCategories.contains(category)) {
+        _selectedCategories = {..._selectedCategories}..remove(category);
+      } else {
+        _selectedCategories = {..._selectedCategories, category};
+      }
+      if (_selectedCategories.isNotEmpty) {
+        _categoryErrorMessage = null;
+      }
+    });
+  }
+
   Future<void> _handleSubmitReport() async {
     if (_isSubmitting || _isProcessingPhoto || _isFetchingLocation) return;
 
     final draft = _currentDraft;
-    if (!draft.isReadyToSubmit) {
+    if (draft.photo == null || !draft.hasValidCoordinates) {
       final missing = <String>[
         if (draft.photo == null) 'a waste photo',
-        if (draft.coordinates == null) 'your GPS location',
+        if (!draft.hasValidCoordinates) 'your GPS location',
       ].join(' and ');
       _showMessage('Please attach $missing before submitting.');
       return;
     }
 
+    if (!draft.hasSelectedCategory) {
+      const message =
+          'Please select at least one waste category before submitting.';
+      setState(() {
+        _categoryErrorMessage = message;
+      });
+      _showMessage(message);
+      return;
+    }
+
     setState(() {
       _isSubmitting = true;
+      _categoryErrorMessage = null;
     });
 
     try {
-      final submitted = await _reportService.submitReport(draft);
+      final compatibleDrafts = draft.toSingleCategoryDrafts();
+      final submittedReports = <WasteReport>[];
+      for (final singleDraft in compatibleDrafts) {
+        final created = await _reportService.submitReport(singleDraft);
+        submittedReports.add(created);
+      }
       if (!mounted) return;
 
       widget.onSubmitDraft?.call(draft);
@@ -403,10 +461,11 @@ class _ReportWasteScreenState extends State<ReportWasteScreen> {
         _attachedPhoto = null;
         _coordinates = null;
         _descriptionController.clear();
-        _selectedCategory = WasteCategory.plastic;
+        _selectedCategories = <WasteCategory>{};
+        _categoryErrorMessage = null;
       });
 
-      await _showSubmissionConfirmationSheet(submitted);
+      await _showSubmissionConfirmationSheet(submittedReports);
     } catch (_) {
       if (!mounted) return;
       setState(() {
@@ -416,7 +475,12 @@ class _ReportWasteScreenState extends State<ReportWasteScreen> {
     }
   }
 
-  Future<void> _showSubmissionConfirmationSheet(WasteReport report) {
+  Future<void> _showSubmissionConfirmationSheet(List<WasteReport> reports) {
+    final primaryReport = reports.first;
+    final isMulti = reports.length > 1;
+    final reportIdsLabel = reports.map((r) => r.id).join(', ');
+    final categoriesLabel = reports.map((r) => r.category.label).join(', ');
+
     return showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -465,22 +529,26 @@ class _ReportWasteScreenState extends State<ReportWasteScreen> {
                       ),
                     ),
                     const SizedBox(width: 12),
-                    const Expanded(
+                    Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            'Report Submitted',
-                            style: TextStyle(
+                            isMulti
+                                ? '${reports.length} Compatible Reports Submitted'
+                                : 'Report Submitted',
+                            style: const TextStyle(
                               fontSize: 17.5,
                               fontWeight: FontWeight.w700,
                               color: AppColors.textPrimary,
                             ),
                           ),
-                          SizedBox(height: 2),
+                          const SizedBox(height: 2),
                           Text(
-                            'Saved to local report history (ready for future Supabase sync).',
-                            style: TextStyle(
+                            isMulti
+                                ? 'Saved 1 report per selected waste category to match backend schema.'
+                                : 'Saved to local report history (ready for future Supabase sync).',
+                            style: const TextStyle(
                               fontSize: 13,
                               color: AppColors.textSecondary,
                             ),
@@ -498,36 +566,42 @@ class _ReportWasteScreenState extends State<ReportWasteScreen> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      _SummaryRow(label: 'Report ID', value: report.id),
-                      const SizedBox(height: 8),
-                      _SummaryRow(label: 'Status', value: report.status.label),
+                      _SummaryRow(
+                        label: isMulti ? 'Report IDs' : 'Report ID',
+                        value: reportIdsLabel,
+                      ),
                       const SizedBox(height: 8),
                       _SummaryRow(
-                        label: 'Category',
-                        value: report.category.label,
+                        label: 'Status',
+                        value: primaryReport.status.label,
+                      ),
+                      const SizedBox(height: 8),
+                      _SummaryRow(
+                        label: isMulti ? 'Categories' : 'Category',
+                        value: categoriesLabel,
                       ),
                       const SizedBox(height: 8),
                       _SummaryRow(
                         label: 'Location',
-                        value: report.locationLabel ??
+                        value: primaryReport.locationLabel ??
                             ReportFormatters.formatCoordinates(
-                              report.latitude,
-                              report.longitude,
+                              primaryReport.latitude,
+                              primaryReport.longitude,
                             ),
                       ),
                       const SizedBox(height: 8),
                       _SummaryRow(
                         label: 'Coordinates',
                         value: ReportFormatters.formatCoordinates(
-                          report.latitude,
-                          report.longitude,
+                          primaryReport.latitude,
+                          primaryReport.longitude,
                         ),
                       ),
-                      if (report.description.trim().isNotEmpty) ...[
+                      if (primaryReport.description.trim().isNotEmpty) ...[
                         const SizedBox(height: 8),
                         _SummaryRow(
                           label: 'Description',
-                          value: report.description.trim(),
+                          value: primaryReport.description.trim(),
                         ),
                       ],
                     ],
@@ -570,7 +644,9 @@ class _ReportWasteScreenState extends State<ReportWasteScreen> {
     final draft = _currentDraft;
     final disableAnimations = MediaQuery.disableAnimationsOf(context);
     final completedSteps =
-        (draft.photo != null ? 1 : 0) + (draft.coordinates != null ? 1 : 0);
+        (draft.photo != null ? 1 : 0) +
+        (draft.hasSelectedCategory ? 1 : 0) +
+        (draft.coordinates != null ? 1 : 0);
 
     return Scaffold(
       backgroundColor: AppColors.scaffoldBackground,
@@ -668,7 +744,7 @@ class _ReportWasteScreenState extends State<ReportWasteScreen> {
             child: AnimatedFractionallySizedBox(
               duration: disableAnimations ? Duration.zero : AppMotion.medium,
               curve: AppMotion.standardCurve,
-              widthFactor: completedSteps / 2.0,
+              widthFactor: completedSteps / 3.0,
               child: Container(
                 decoration: const BoxDecoration(
                   gradient: AppGradients.emeraldCta,
@@ -707,12 +783,9 @@ class _ReportWasteScreenState extends State<ReportWasteScreen> {
               final categoryCard = EcoEntranceTransition(
                 order: 1,
                 child: WasteCategorySelector(
-                  selectedCategory: _selectedCategory,
-                  onCategorySelected: (category) {
-                    setState(() {
-                      _selectedCategory = category;
-                    });
-                  },
+                  selectedCategories: _selectedCategories,
+                  onCategoryToggled: _toggleCategory,
+                  errorMessage: _categoryErrorMessage,
                 ),
               );
 

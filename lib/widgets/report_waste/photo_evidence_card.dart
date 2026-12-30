@@ -140,6 +140,7 @@ class PhotoEvidenceCard extends StatelessWidget {
             _PhotoErrorBanner(
               message: errorMessage!,
               onOpenSettings: onOpenSettings,
+              onFallbackGallery: onUploadGallery,
             ),
           ],
           const SizedBox(height: 14),
@@ -526,10 +527,12 @@ class _PhotoErrorBanner extends StatelessWidget {
   const _PhotoErrorBanner({
     required this.message,
     this.onOpenSettings,
+    this.onFallbackGallery,
   });
 
   final String message;
   final VoidCallback? onOpenSettings;
+  final VoidCallback? onFallbackGallery;
 
   @override
   Widget build(BuildContext context) {
@@ -564,31 +567,55 @@ class _PhotoErrorBanner extends StatelessWidget {
               ),
             ],
           ),
-          if (onOpenSettings != null) ...[
-            const SizedBox(height: 6),
-            Align(
-              alignment: Alignment.centerRight,
-              child: TextButton(
-                onPressed: onOpenSettings,
-                style: TextButton.styleFrom(
-                  foregroundColor: AppColors.warningAmber,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 10,
-                    vertical: 4,
+          const SizedBox(height: 6),
+          Wrap(
+            alignment: WrapAlignment.end,
+            spacing: 8,
+            runSpacing: 4,
+            children: [
+              if (onFallbackGallery != null)
+                TextButton.icon(
+                  onPressed: onFallbackGallery,
+                  icon: const Icon(Icons.photo_library_outlined, size: 15),
+                  style: TextButton.styleFrom(
+                    foregroundColor: AppColors.deepForest,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 4,
+                    ),
+                    minimumSize: Size.zero,
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                   ),
-                  minimumSize: Size.zero,
-                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                ),
-                child: const Text(
-                  'App Settings',
-                  style: TextStyle(
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.w700,
+                  label: const Text(
+                    'Use Gallery Instead',
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w700,
+                    ),
                   ),
                 ),
-              ),
-            ),
-          ],
+              if (onOpenSettings != null)
+                TextButton(
+                  onPressed: onOpenSettings,
+                  style: TextButton.styleFrom(
+                    foregroundColor: AppColors.warningAmber,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 4,
+                    ),
+                    minimumSize: Size.zero,
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                  child: const Text(
+                    'App Settings',
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+            ],
+          ),
         ],
       ),
     );

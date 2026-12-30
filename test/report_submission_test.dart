@@ -186,6 +186,10 @@ void main() {
     expect(compressionService.cleanedPaths, contains('/tmp/raw_cam.png'));
 
     // Select Plastic & add description, then submit.
+    await tester.ensureVisible(find.text('Plastic'));
+    await tester.tap(find.text('Plastic'));
+    await tester.pump();
+
     await tester.ensureVisible(find.byType(TextField));
     await tester.enterText(
       find.byType(TextField),

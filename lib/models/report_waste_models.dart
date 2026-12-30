@@ -143,27 +143,69 @@ class GpsCoordinates {
       };
 }
 
-/// Complete report payload structured for local persistence and future Supabase sync.
+/// Complete report payload structured for local persistence and Supabase sync.
+///
+/// Supports multi-category selection in the UI while remaining strictly
+/// compatible with the single scalar `waste_category` backend contract via
+/// [category] and [toSingleCategoryDrafts].
 @immutable
 class WasteReportDraft {
-  const WasteReportDraft({
-    required this.category,
+  WasteReportDraft({
+    WasteCategory? category,
+    Iterable<WasteCategory>? categories,
     this.photo,
     this.coordinates,
     this.description = '',
-  });
+  }) : categories = List<WasteCategory>.unmodifiable(
+          categories != null
+              ? categories.toSet().toList()
+              : (category != null ? <WasteCategory>[category] : const []),
+        );
 
-  final WasteCategory category;
+  final List<WasteCategory> categories;
   final ReportPhotoAttachment? photo;
   final GpsCoordinates? coordinates;
   final String description;
 
+  /// Primary selected category required by the existing single-category schema.
+  WasteCategory get category =>
+      categories.isNotEmpty ? categories.first : WasteCategory.other;
+
+  bool get hasSelectedCategory => categories.isNotEmpty;
+
   bool get hasValidCoordinates => coordinates != null && coordinates!.isValid;
 
-  bool get isReadyToSubmit => photo != null && hasValidCoordinates;
+  bool get isReadyToSubmit =>
+      hasSelectedCategory && photo != null && hasValidCoordinates;
+
+  /// Expands multi-category UI selection into backend-compatible single-category
+  /// drafts matching `public.waste_reports.category` (`public.waste_category`).
+  List<WasteReportDraft> toSingleCategoryDrafts() {
+    if (categories.isEmpty) return const [];
+    if (categories.length == 1) {
+      return [this];
+    }
+
+    final baseDescription = description.trim();
+    final combinedLabels = categories.map((c) => c.label).join(', ');
+
+    return categories
+        .map(
+          (item) => WasteReportDraft(
+            categories: [item],
+            photo: photo,
+            coordinates: coordinates,
+            description: baseDescription.isEmpty
+                ? 'Part of multi-category report ($combinedLabels).'
+                : '$baseDescription (Categories: $combinedLabels)',
+          ),
+        )
+        .toList(growable: false);
+  }
 
   Map<String, dynamic> toJson() => {
         'category': category.apiKey,
+        'categories': [for (final item in categories) item.apiKey],
         'description': description.trim(),
         'photo_file_name': photo?.fileName,
         'photo_source': photo?.source.name,

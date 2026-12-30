@@ -12,6 +12,7 @@ Run the SQL files in order inside your Supabase project's **SQL Editor** (or via
 6. `migrations/0006_viewport_waste_incidents_rpc.sql` — Additive PostGIS viewport RPC proposal (Task 7B.1): adds privacy-safe `get_viewport_waste_incidents` returning canonical incident pins inside the visible map bounding box with status/category filters and pagination (`p_limit`, `p_offset`).
 7. `migrations/0007_waste_heatmap_rpc.sql` — Additive PostGIS heatmap RPC proposal (Task 7B.2A): adds privacy-safe `get_waste_heatmap_cells` aggregating active canonical incidents into zoom-dependent cells within the visible bounding box while excluding verified resolved spots.
 8. `migrations/0008_ward_intelligence_aggregation.sql` — Additive ward-level intelligence aggregation RPC proposal (Task 7C.1): adds role-scoped `get_ward_incident_analytics` and `get_unassigned_ward_incident_summary`, separating canonical incidents from citizen report totals and distinguishing authority-verified resolutions from unverified cleanups.
+9. `migrations/0009_multi_category_report_support.sql` — Optional additive multi-category tagging proposal: adds `public.report_categories` with scoped RLS while keeping `waste_reports.category` backwards compatible.
 
 ## 2. Run Flutter With Supabase Credentials
 

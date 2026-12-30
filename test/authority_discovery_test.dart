@@ -360,10 +360,14 @@ void main() {
     final farY = tester.getTopLeft(find.text('City Eco Depot')).dy;
     expect(nearY, lessThan(farY));
 
-    // Attach photo & submit confirmed report.
+    // Attach photo, select Plastic category & submit confirmed report.
     await tester.ensureVisible(find.text('Capture Photo'));
     await tester.tap(find.text('Capture Photo'));
     await tester.pumpAndSettle();
+
+    await tester.ensureVisible(find.text('Plastic'));
+    await tester.tap(find.text('Plastic'));
+    await tester.pump();
 
     await tester.ensureVisible(find.text('Submit Report'));
     await tester.tap(find.text('Submit Report'));

@@ -4,21 +4,28 @@ import '../../models/report_waste_models.dart';
 import '../../theme/app_theme.dart';
 import '../design_system/design_system.dart';
 
-/// Layered 3D waste category selection cards supporting Plastic, Paper,
-/// Organic, E-waste, and Other.
+/// Layered 3D waste category selection cards supporting multi-select and
+/// deselection across Plastic, Paper, Organic, E-waste, and Other.
 class WasteCategorySelector extends StatelessWidget {
   const WasteCategorySelector({
     super.key,
-    required this.selectedCategory,
-    required this.onCategorySelected,
+    required this.selectedCategories,
+    required this.onCategoryToggled,
+    this.errorMessage,
   });
 
-  final WasteCategory selectedCategory;
-  final ValueChanged<WasteCategory> onCategorySelected;
+  final Set<WasteCategory> selectedCategories;
+  final ValueChanged<WasteCategory> onCategoryToggled;
+  final String? errorMessage;
 
   @override
   Widget build(BuildContext context) {
     final textTheme = Theme.of(context).textTheme;
+    final hasSelection = selectedCategories.isNotEmpty;
+    final hasError = errorMessage != null && !hasSelection;
+    final headerIcon = hasSelection
+        ? selectedCategories.first.icon
+        : Icons.category_outlined;
 
     return EcoLayeredCard(
       borderRadius: AppRadii.xl,
@@ -33,18 +40,24 @@ class WasteCategorySelector extends StatelessWidget {
                 width: 40,
                 height: 40,
                 decoration: BoxDecoration(
-                  gradient: const LinearGradient(
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
-                    colors: [Colors.white, AppColors.mintSurface],
-                  ),
+                  gradient: hasSelection
+                      ? AppGradients.forestBadge3d
+                      : const LinearGradient(
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
+                          colors: [Colors.white, AppColors.mintSurface],
+                        ),
                   borderRadius: BorderRadius.circular(AppRadii.sm),
-                  border: Border.all(color: AppColors.softMintBorder),
+                  border: Border.all(
+                    color: hasSelection
+                        ? AppColors.emeraldGlow.withValues(alpha: 0.45)
+                        : AppColors.softMintBorder,
+                  ),
                 ),
                 child: Icon(
-                  selectedCategory.icon,
+                  headerIcon,
                   size: 20,
-                  color: AppColors.primaryGreen,
+                  color: hasSelection ? Colors.white : AppColors.primaryGreen,
                 ),
               ),
               const SizedBox(width: 12),
@@ -55,7 +68,7 @@ class WasteCategorySelector extends StatelessWidget {
                     Text('Waste Category', style: textTheme.titleMedium),
                     const SizedBox(height: 2),
                     Text(
-                      'Select the primary material found at this spot',
+                      'Select one or more waste types found at this spot',
                       style: textTheme.bodyMedium,
                     ),
                   ],
@@ -64,19 +77,64 @@ class WasteCategorySelector extends StatelessWidget {
               const SizedBox(width: 8),
               EcoGlassSurface(
                 padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
-                tintColor: AppColors.mintSurface,
-                borderColor: AppColors.softMintBorder,
-                child: const Text(
-                  'Required',
+                tintColor: hasError
+                    ? AppColors.warningAmberBg
+                    : hasSelection
+                        ? AppColors.mintSurface
+                        : AppColors.scaffoldBackground,
+                borderColor: hasError
+                    ? AppColors.warningAmber.withValues(alpha: 0.45)
+                    : hasSelection
+                        ? AppColors.softMintBorder
+                        : AppColors.subtleDivider,
+                child: Text(
+                  hasSelection
+                      ? '${selectedCategories.length} selected'
+                      : 'Required',
                   style: TextStyle(
                     fontSize: 11,
                     fontWeight: FontWeight.w700,
-                    color: AppColors.deepForest,
+                    color: hasError
+                        ? AppColors.warningAmber
+                        : hasSelection
+                            ? AppColors.deepForest
+                            : AppColors.textMuted,
                   ),
                 ),
               ),
             ],
           ),
+          if (hasError) ...[
+            const SizedBox(height: 12),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+              decoration: BoxDecoration(
+                color: AppColors.warningAmberBg,
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Row(
+                children: [
+                  const Icon(
+                    Icons.warning_amber_rounded,
+                    size: 17,
+                    color: AppColors.warningAmber,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      errorMessage!,
+                      style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: AppColors.warningAmber,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
           const SizedBox(height: 16),
           LayoutBuilder(
             builder: (context, constraints) {
@@ -94,14 +152,46 @@ class WasteCategorySelector extends StatelessWidget {
                       width: itemWidth,
                       child: _CategoryOptionCard(
                         category: category,
-                        isSelected: category == selectedCategory,
-                        onTap: () => onCategorySelected(category),
+                        isSelected: selectedCategories.contains(category),
+                        onTap: () => onCategoryToggled(category),
                       ),
                     ),
                 ],
               );
             },
           ),
+          if (selectedCategories.length > 1) ...[
+            const SizedBox(height: 12),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+              decoration: BoxDecoration(
+                color: AppColors.mintSurface,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: AppColors.softMintBorder),
+              ),
+              child: Row(
+                children: [
+                  const Icon(
+                    Icons.layers_outlined,
+                    size: 16,
+                    color: AppColors.deepForest,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'Multiple categories will be saved as ${selectedCategories.length} compatible reports (1 per category) to match the backend schema.',
+                      style: const TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w600,
+                        color: AppColors.deepForest,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
         ],
       ),
     );
@@ -175,9 +265,13 @@ class _CategoryOptionCard extends StatelessWidget {
             ),
             child: Material(
               color: Colors.transparent,
-              child: InkWell(
-                onTap: onTap,
-                borderRadius: radius,
+              child: Semantics(
+                button: true,
+                selected: isSelected,
+                label: '${category.label} waste category',
+                child: InkWell(
+                  onTap: onTap,
+                  borderRadius: radius,
                 child: Padding(
                   padding: const EdgeInsets.symmetric(
                     horizontal: 12,
@@ -237,6 +331,7 @@ class _CategoryOptionCard extends StatelessWidget {
                   ),
                 ),
               ),
+            ),
             ),
           ),
         ),
