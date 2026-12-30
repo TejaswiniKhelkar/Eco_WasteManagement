@@ -155,11 +155,13 @@ class PrivilegedWorkspaceScreen extends StatelessWidget {
     required this.session,
     required this.controller,
     this.onOpenCitizenMode,
+    this.onOpenCleanlinessDashboard,
   });
 
   final AuthUserSession session;
   final AuthController controller;
   final VoidCallback? onOpenCitizenMode;
+  final VoidCallback? onOpenCleanlinessDashboard;
 
   @override
   Widget build(BuildContext context) {
@@ -300,6 +302,19 @@ class PrivilegedWorkspaceScreen extends StatelessWidget {
                           ),
                       ],
                       const SizedBox(height: 20),
+                      if (onOpenCleanlinessDashboard != null) ...[
+                        FilledButton.icon(
+                          key: const ValueKey(
+                            'open_cleanliness_dashboard_button',
+                          ),
+                          onPressed: onOpenCleanlinessDashboard,
+                          icon: const Icon(Icons.insights_rounded, size: 19),
+                          label: const Text(
+                            'Open Cleanliness Intelligence Dashboard',
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                      ],
                       if (session.isCitizen && onOpenCitizenMode != null) ...[
                         FilledButton(
                           onPressed: onOpenCitizenMode,

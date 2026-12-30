@@ -4,7 +4,10 @@ import 'package:flutter_map/flutter_map.dart';
 import '../../services/auth_controller.dart';
 import '../../services/auth_service.dart';
 import '../../services/location_service.dart';
+import '../../services/ward_analytics_service.dart';
+import '../../services/ward_trends_service.dart';
 import '../../services/waste_report_service.dart';
+import '../cleanliness_dashboard_screen.dart';
 import '../main_shell.dart';
 import 'auth_screen.dart';
 import 'auth_status_screens.dart';
@@ -18,12 +21,16 @@ class AuthGate extends StatefulWidget {
     this.locationService = const GeolocatorLocationService(),
     this.reportService,
     this.mapTileProvider,
+    this.wardAnalyticsService,
+    this.wardTrendsService,
   });
 
   final AuthService authService;
   final LocationService locationService;
   final WasteReportService? reportService;
   final TileProvider? mapTileProvider;
+  final WardAnalyticsService? wardAnalyticsService;
+  final WardTrendsService? wardTrendsService;
 
   @override
   State<AuthGate> createState() => _AuthGateState();
@@ -132,6 +139,20 @@ class _AuthGateState extends State<AuthGate> {
           key: ValueKey<String>('privileged_shell_${session.userId}'),
           session: session,
           controller: _controller,
+          onOpenCleanlinessDashboard: () {
+            Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (_) => CleanlinessDashboardScreen(
+                  session: session,
+                  analyticsService: widget.wardAnalyticsService,
+                  trendsService: widget.wardTrendsService,
+                  reportService: widget.reportService,
+                  locationService: widget.locationService,
+                  mapTileProvider: widget.mapTileProvider,
+                ),
+              ),
+            );
+          },
           onOpenCitizenMode: session.isCitizen
               ? () => setState(() => _allowCitizenWorkspaceSwitch = true)
               : null,
