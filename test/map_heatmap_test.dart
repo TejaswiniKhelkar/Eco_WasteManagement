@@ -9,6 +9,7 @@ import 'package:ecocycle/services/location_service.dart';
 import 'package:ecocycle/services/map_heatmap_service.dart';
 import 'package:ecocycle/services/waste_report_service.dart';
 import 'package:ecocycle/theme/app_theme.dart';
+import 'package:ecocycle/widgets/map/incident_cluster_marker.dart';
 import 'package:ecocycle/widgets/reports/waste_map_marker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -277,7 +278,8 @@ void main() {
       expect(zoomedOut.cells.first.activeIncidentCount, 2);
     });
 
-    test('uses restrained emerald-yellow-red color and opacity scale', () {
+    test('uses smooth translucent Blue -> Green -> Orange -> Red intensity gradient',
+        () {
       const lowCell = WasteHeatmapCell(
         latitude: 12.97,
         longitude: 77.59,
@@ -286,7 +288,7 @@ void main() {
         totalReportCount: 1,
         densityScore: 1,
       );
-      const midCell = WasteHeatmapCell(
+      const moderateCell = WasteHeatmapCell(
         latitude: 12.97,
         longitude: 77.59,
         radiusMeters: 300,
@@ -298,26 +300,61 @@ void main() {
         latitude: 12.97,
         longitude: 77.59,
         radiusMeters: 300,
-        activeIncidentCount: 5,
+        activeIncidentCount: 3,
+        totalReportCount: 4,
+        densityScore: 3,
+      );
+      const veryHighCell = WasteHeatmapCell(
+        latitude: 12.97,
+        longitude: 77.59,
+        radiusMeters: 300,
+        activeIncidentCount: 4,
         totalReportCount: 6,
-        densityScore: 5,
+        densityScore: 4,
       );
 
+      // Single active incident stays low Blue even when maxDensity == 1.
       expect(
-        HeatmapVisualScale.colorForCell(lowCell, maxDensity: 5),
-        AppColors.primaryGreen,
+        HeatmapVisualScale.colorForCell(lowCell, maxDensity: 1),
+        HeatmapVisualScale.lowBlue,
       );
       expect(
-        HeatmapVisualScale.colorForCell(midCell, maxDensity: 5),
-        AppColors.warningAmber,
+        HeatmapVisualScale.tierForCell(lowCell, maxDensity: 4),
+        HeatmapDensityTier.low,
       );
       expect(
-        HeatmapVisualScale.colorForCell(highCell, maxDensity: 5),
-        AppColors.alertCoral,
+        HeatmapVisualScale.colorForCell(moderateCell, maxDensity: 4),
+        HeatmapVisualScale.moderateGreen,
       );
       expect(
-        HeatmapVisualScale.fillOpacityForCell(highCell, maxDensity: 5),
+        HeatmapVisualScale.tierForCell(moderateCell, maxDensity: 4),
+        HeatmapDensityTier.moderate,
+      );
+      expect(
+        HeatmapVisualScale.colorForCell(highCell, maxDensity: 4),
+        HeatmapVisualScale.highOrange,
+      );
+      expect(
+        HeatmapVisualScale.tierForCell(highCell, maxDensity: 4),
+        HeatmapDensityTier.high,
+      );
+      expect(
+        HeatmapVisualScale.colorForCell(veryHighCell, maxDensity: 4),
+        HeatmapVisualScale.veryHighRed,
+      );
+      expect(
+        HeatmapVisualScale.tierForCell(veryHighCell, maxDensity: 4),
+        HeatmapDensityTier.veryHigh,
+      );
+      expect(
+        HeatmapVisualScale.fillOpacityForCell(veryHighCell, maxDensity: 4),
         lessThanOrEqualTo(0.38),
+      );
+      expect(
+        HeatmapVisualScale.haloOpacityForCell(veryHighCell, maxDensity: 4),
+        lessThan(
+          HeatmapVisualScale.fillOpacityForCell(veryHighCell, maxDensity: 4),
+        ),
       );
     });
   });
@@ -504,6 +541,108 @@ void main() {
       await tester.tap(find.text('Retry').last);
       await tester.pumpAndSettle();
       expect(find.text('No active waste hotspots in this view.'), findsOneWidget);
+    });
+  });
+
+  group('MapScreen Task 9C Citizen Density Heatmap Mode', () {
+    testWidgets(
+        'hides individual markers on normal citizen map, renders active heatmap, and refreshes after saving a report',
+        (WidgetTester tester) async {
+      await tester.binding.setSurfaceSize(const Size(390, 844));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      final reportService = SampleWasteReportService(
+        seedReports: [
+          WasteReport(
+            id: 'R-INIT',
+            incidentId: 'INC-INIT',
+            category: WasteCategory.plastic,
+            description: 'Initial plastic spot',
+            latitude: 12.9716,
+            longitude: 77.5946,
+            reportedAt: DateTime(2026, 12, 30),
+            status: WasteReportStatus.submitted,
+          ),
+        ],
+      );
+      final heatmapService = LocalMapHeatmapService(
+        reportService: reportService,
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.light(),
+          home: Scaffold(
+            body: MapScreen(
+              citizenHeatmapMode: true,
+              locationService: const _FixedLocationService(),
+              reportService: reportService,
+              mapHeatmapService: heatmapService,
+              tileProvider: _TestTileProvider(),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Normal citizen view shows Heatmap immediately and removes individual markers/clustering/status chips.
+      expect(find.byType(WasteMapMarker), findsNothing);
+      expect(find.byType(IncidentClusterMarker), findsNothing);
+      expect(find.text('Cluster'), findsNothing);
+      expect(find.text('1 active hotspots • OpenStreetMap'), findsOneWidget);
+      expect(find.byType(CircleLayer), findsNWidgets(2));
+
+      // Submitting a new report triggers _reportService.changes and refreshes heatmap density.
+      await reportService.submitReport(
+        WasteReportDraft(
+          category: WasteCategory.organic,
+          photo: const ReportPhotoAttachment(
+            source: PhotoSource.camera,
+            fileName: 'garbage.jpg',
+            capturedAtLabel: 'Just now',
+          ),
+          coordinates: const GpsCoordinates(
+            latitude: 12.9760,
+            longitude: 77.5980,
+          ),
+          description: 'New roadside waste',
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byType(WasteMapMarker), findsNothing);
+      expect(find.text('2 active hotspots • OpenStreetMap'), findsOneWidget);
+    });
+
+    testWidgets(
+        'shows honest unavailable state instead of fabricated heatmap data when Supabase is not configured',
+        (WidgetTester tester) async {
+      await tester.binding.setSurfaceSize(const Size(390, 844));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.light(),
+          home: Scaffold(
+            body: MapScreen(
+              citizenHeatmapMode: true,
+              locationService: const _FixedLocationService(),
+              tileProvider: _TestTileProvider(),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byType(WasteMapMarker), findsNothing);
+      expect(
+        find.text(
+          'Live heatmap unavailable: configure SUPABASE_URL and SUPABASE_ANON_KEY and sign in.',
+        ),
+        findsOneWidget,
+      );
+      // Only the GPS accuracy CircleLayer renders; zero fake heatmap circles.
+      expect(find.byType(CircleLayer), findsOneWidget);
     });
   });
 }

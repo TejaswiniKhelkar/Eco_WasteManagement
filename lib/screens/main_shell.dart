@@ -92,6 +92,7 @@ class _MainShellState extends State<MainShell> {
           enabled: _selectedIndex == 1,
           child: MapScreen(
             isActive: _selectedIndex == 1,
+            citizenHeatmapMode: true,
             locationService: widget.locationService,
             reportService: _reportService,
             tileProvider: widget.mapTileProvider,

@@ -21,31 +21,35 @@ class MapLayerControls extends StatelessWidget {
     required this.baseLayer,
     required this.statusFilter,
     required this.onSelectBaseLayer,
-    required this.onOpenStatusFilter,
+    this.onOpenStatusFilter,
     required this.onOpenLegend,
     this.showHeatmap = false,
     this.onToggleHeatmap,
     this.enableClustering = true,
     this.onToggleClustering,
+    this.showWardBoundaries = false,
+    this.onToggleWardBoundaries,
   });
 
   final MapBaseLayer baseLayer;
   final MapStatusFilter statusFilter;
   final ValueChanged<MapBaseLayer> onSelectBaseLayer;
-  final VoidCallback onOpenStatusFilter;
+  final VoidCallback? onOpenStatusFilter;
   final VoidCallback onOpenLegend;
   final bool showHeatmap;
   final VoidCallback? onToggleHeatmap;
   final bool enableClustering;
   final VoidCallback? onToggleClustering;
+  final bool showWardBoundaries;
+  final VoidCallback? onToggleWardBoundaries;
 
   @override
   Widget build(BuildContext context) {
     return Align(
       alignment: Alignment.centerLeft,
       child: Wrap(
-        spacing: 8,
-        runSpacing: 6,
+        spacing: 6,
+        runSpacing: 5,
         children: [
           _ControlChip(
             icon: Icons.map_outlined,
@@ -74,12 +78,20 @@ class MapLayerControls extends StatelessWidget {
               selectedColor: AppColors.alertCoral,
               onTap: onToggleHeatmap!,
             ),
-          _ControlChip(
-            icon: Icons.filter_list_rounded,
-            label: statusFilter.chipLabel,
-            isSelected: !statusFilter.isDefault,
-            onTap: onOpenStatusFilter,
-          ),
+          if (onToggleWardBoundaries != null)
+            _ControlChip(
+              icon: Icons.pentagon_outlined,
+              label: 'Wards',
+              isSelected: showWardBoundaries,
+              onTap: onToggleWardBoundaries!,
+            ),
+          if (onOpenStatusFilter != null)
+            _ControlChip(
+              icon: Icons.filter_list_rounded,
+              label: statusFilter.chipLabel,
+              isSelected: !statusFilter.isDefault,
+              onTap: onOpenStatusFilter!,
+            ),
           _ControlChip(
             icon: Icons.info_outline_rounded,
             label: 'Legend',
@@ -118,7 +130,7 @@ class _ControlChip extends StatelessWidget {
         onTap: onTap,
         borderRadius: BorderRadius.circular(AppRadii.pill),
         child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5.5),
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(AppRadii.pill),
             border: Border.all(
@@ -139,14 +151,14 @@ class _ControlChip extends StatelessWidget {
             children: [
               Icon(
                 icon,
-                size: 15,
+                size: 14,
                 color: isSelected ? Colors.white : AppColors.deepForest,
               ),
-              const SizedBox(width: 6),
+              const SizedBox(width: 5),
               Text(
                 label,
                 style: TextStyle(
-                  fontSize: 12,
+                  fontSize: 11.5,
                   fontWeight: FontWeight.w700,
                   color: isSelected ? Colors.white : AppColors.textPrimary,
                 ),

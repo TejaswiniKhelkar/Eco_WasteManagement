@@ -2,7 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
 
+import '../../config/supabase_config.dart';
 import '../../models/report_waste_models.dart';
+import '../../models/ward_geospatial_models.dart';
 import '../../theme/app_theme.dart';
 import '../design_system/design_system.dart';
 
@@ -23,6 +25,8 @@ class LocationCaptureCard extends StatelessWidget {
     this.onOpenSettings,
     this.settingsActionLabel = 'Open Settings',
     this.mapTileProvider,
+    this.isDetectingWard = false,
+    this.wardDetectionResult,
   });
 
   final GpsCoordinates? coordinates;
@@ -36,6 +40,8 @@ class LocationCaptureCard extends StatelessWidget {
   final VoidCallback? onOpenSettings;
   final String settingsActionLabel;
   final TileProvider? mapTileProvider;
+  final bool isDetectingWard;
+  final WardDetectionResult? wardDetectionResult;
 
   @override
   Widget build(BuildContext context) {
@@ -266,6 +272,15 @@ class LocationCaptureCard extends StatelessWidget {
               ),
             ),
           ],
+          if (hasCoordinates && !isLoading) ...[
+            if (isDetectingWard || wardDetectionResult != null) ...[
+              const SizedBox(height: 10),
+              _DetectedWardStatusBanner(
+                isDetecting: isDetectingWard,
+                result: wardDetectionResult,
+              ),
+            ],
+          ],
           if (errorMessage != null && !isLoading) ...[
             const SizedBox(height: 12),
             _PermissionFeedbackBanner(
@@ -377,9 +392,15 @@ class _MiniMapPreview extends StatelessWidget {
                   ),
                   children: [
                     TileLayer(
-                      urlTemplate:
-                          'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-                      userAgentPackageName: 'com.example.ecocycle',
+                      urlTemplate: SupabaseConfig.resolvedOsmTileUrl,
+                      subdomains:
+                          SupabaseConfig.resolvedOsmTileUrl.contains('{s}')
+                              ? const ['a', 'b', 'c']
+                              : const [],
+                      userAgentPackageName: SupabaseConfig.resolvedOsmUserAgent,
+                      maxNativeZoom: SupabaseConfig.osmMaxNativeZoom,
+                      tileUpdateTransformer:
+                          TileUpdateTransformers.ignoreTapEvents,
                       tileProvider: tileProvider ?? NetworkTileProvider(),
                     ),
                     CircleLayer(
@@ -461,6 +482,27 @@ class _MiniMapPreview extends StatelessWidget {
                         ),
                       ),
                     ],
+                  ),
+                ),
+              ),
+              Positioned(
+                bottom: 6,
+                right: 6,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: Colors.white.withValues(alpha: 0.88),
+                    borderRadius: BorderRadius.circular(AppRadii.pill),
+                  ),
+                  child: const Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                    child: Text(
+                      '© OSM',
+                      style: TextStyle(
+                        fontSize: 9.5,
+                        fontWeight: FontWeight.w600,
+                        color: AppColors.textSecondary,
+                      ),
+                    ),
                   ),
                 ),
               ),
@@ -678,6 +720,144 @@ class _CoordinateTile extends StatelessWidget {
                 fontFeatures: const [FontFeature.tabularFigures()],
                 color: isActive ? AppColors.deepForest : AppColors.textMuted,
               ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _DetectedWardStatusBanner extends StatelessWidget {
+  const _DetectedWardStatusBanner({
+    required this.isDetecting,
+    this.result,
+  });
+
+  final bool isDetecting;
+  final WardDetectionResult? result;
+
+  @override
+  Widget build(BuildContext context) {
+    if (isDetecting) {
+      return Container(
+        key: const ValueKey('ward_detecting_banner'),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+        decoration: BoxDecoration(
+          color: AppColors.mintSurface,
+          borderRadius: BorderRadius.circular(AppRadii.md),
+          border: Border.all(color: AppColors.softMintBorder),
+        ),
+        child: const Row(
+          children: [
+            SizedBox(
+              width: 14,
+              height: 14,
+              child: CircularProgressIndicator(
+                strokeWidth: 2,
+                color: AppColors.primaryGreen,
+              ),
+            ),
+            SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                'Detecting municipal ward boundary...',
+                style: TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w600,
+                  color: AppColors.deepForest,
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    final res = result;
+    if (res == null) return const SizedBox.shrink();
+
+    final isDetected = res.isDetected;
+    final (IconData icon, Color bg, Color fg, String title, String subtitle) =
+        switch (res.status) {
+      WardDetectionStatus.detected => (
+          Icons.account_balance_outlined,
+          AppColors.mintSurface,
+          AppColors.deepForest,
+          'Detected ${res.level?.label ?? 'Ward'}: ${res.wardName}'
+              '${res.wardCode != null && res.wardCode!.isNotEmpty ? ' (${res.wardCode})' : ''}',
+          res.hierarchyPath ??
+              (res.isAmbiguousOverlap
+                  ? 'Overlapping boundaries detected; matched finest boundary.'
+                  : 'Verified inside municipal boundary polygon.'),
+        ),
+      WardDetectionStatus.outsideBoundaries => (
+          Icons.location_off_outlined,
+          AppColors.warningAmberBg,
+          AppColors.warningAmber,
+          'Outside Registered Ward Boundaries',
+          res.message ??
+              'Location is outside registered municipal ward polygons; report will submit as unassigned ward.',
+        ),
+      WardDetectionStatus.unavailable => (
+          Icons.layers_clear_outlined,
+          const Color(0xFFF1F5F9),
+          AppColors.textSecondary,
+          'Ward Detection Unavailable',
+          res.message ??
+              'Municipal ward boundaries are not yet configured for this region.',
+        ),
+      WardDetectionStatus.invalidCoordinates || WardDetectionStatus.error => (
+          Icons.info_outline_rounded,
+          AppColors.warningAmberBg,
+          AppColors.warningAmber,
+          'Ward Lookup Incomplete',
+          res.message ?? 'Report can still submit with valid GPS coordinates.',
+        ),
+    };
+
+    return Container(
+      key: ValueKey(
+        isDetected ? 'ward_detected_banner' : 'ward_status_banner',
+      ),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(AppRadii.md),
+        border: Border.all(
+          color: fg.withValues(alpha: 0.28),
+        ),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsets.only(top: 1),
+            child: Icon(icon, size: 17, color: fg),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w700,
+                    color: fg,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  subtitle,
+                  style: const TextStyle(
+                    fontSize: 11.5,
+                    color: AppColors.textSecondary,
+                    height: 1.32,
+                  ),
+                ),
+              ],
             ),
           ),
         ],

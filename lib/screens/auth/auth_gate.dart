@@ -7,16 +7,20 @@ import '../../services/auth_controller.dart';
 import '../../services/auth_service.dart';
 import '../../services/incident_operations_service.dart';
 import '../../services/local_notification_service.dart';
+import '../../services/local_ward_geospatial_service.dart';
 import '../../services/location_service.dart';
 import '../../services/notification_service.dart';
 import '../../services/supabase_incident_operations_service.dart';
 import '../../services/supabase_notification_service.dart';
+import '../../services/supabase_ward_geospatial_service.dart';
 import '../../services/ward_analytics_service.dart';
+import '../../services/ward_geospatial_service.dart';
 import '../../services/ward_trends_service.dart';
 import '../../services/waste_report_service.dart';
 import '../cleanliness_dashboard_screen.dart';
 import '../main_shell.dart';
 import '../notifications/notification_center_screen.dart';
+import '../operations/admin_boundary_management_screen.dart';
 import '../operations/authority_dashboard_screen.dart';
 import '../operations/collection_team_workspace_screen.dart';
 import 'auth_screen.dart';
@@ -35,6 +39,7 @@ class AuthGate extends StatefulWidget {
     this.wardTrendsService,
     this.incidentOperationsService,
     this.notificationService,
+    this.wardGeospatialService,
   });
 
   final AuthService authService;
@@ -45,6 +50,7 @@ class AuthGate extends StatefulWidget {
   final WardTrendsService? wardTrendsService;
   final IncidentOperationsService? incidentOperationsService;
   final NotificationService? notificationService;
+  final WardGeospatialService? wardGeospatialService;
 
   @override
   State<AuthGate> createState() => _AuthGateState();
@@ -252,6 +258,29 @@ class _AuthGateState extends State<AuthGate> {
               ),
             );
           },
+          onOpenBoundaryManagement: session.isSuperAdmin
+              ? () {
+                  final geoService = widget.wardGeospatialService ??
+                      ((SupabaseConfig.isConfigured &&
+                              widget.reportService == null)
+                          ? SupabaseWardGeospatialService(
+                              client: Supabase.instance.client,
+                            )
+                          : LocalWardGeospatialService(
+                              reportService: widget.reportService,
+                            ));
+                  Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => AdminBoundaryManagementScreen(
+                        session: session,
+                        geospatialService: geoService,
+                        locationService: widget.locationService,
+                        mapTileProvider: widget.mapTileProvider,
+                      ),
+                    ),
+                  );
+                }
+              : null,
           onOpenCitizenMode: session.isCitizen
               ? () => setState(() => _allowCitizenWorkspaceSwitch = true)
               : null,

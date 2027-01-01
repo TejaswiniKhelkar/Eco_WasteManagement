@@ -160,19 +160,24 @@ class MapLegendSheet extends StatelessWidget {
               runSpacing: 8,
               children: [
                 _LegendPill(
-                  color: AppColors.primaryGreen,
+                  color: Color(0xFF2563EB),
+                  icon: Icons.water_drop_outlined,
+                  label: 'Low density',
+                ),
+                _LegendPill(
+                  color: Color(0xFF16A34A),
                   icon: Icons.lens_blur_rounded,
-                  label: 'Low (1 active)',
+                  label: 'Moderate density',
                 ),
                 _LegendPill(
-                  color: AppColors.warningAmber,
+                  color: Color(0xFFF59E0B),
                   icon: Icons.thermostat_rounded,
-                  label: 'Moderate',
+                  label: 'High density',
                 ),
                 _LegendPill(
-                  color: AppColors.alertCoral,
+                  color: Color(0xFFDC2626),
                   icon: Icons.whatshot_rounded,
-                  label: 'High concentration',
+                  label: 'Very high density',
                 ),
               ],
             ),

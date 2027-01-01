@@ -6,6 +6,7 @@ import '../../theme/app_theme.dart';
 import '../../utils/auth_validators.dart';
 import '../../widgets/design_system/design_system.dart';
 import '../../widgets/ecocycle_logo.dart';
+import '../../widgets/floating_eco_illustration.dart';
 
 enum AuthScreenMode {
   login,
@@ -167,9 +168,113 @@ class _AuthScreenState extends State<AuthScreen> {
   @override
   Widget build(BuildContext context) {
     final textTheme = Theme.of(context).textTheme;
+    final disableAnimations = MediaQuery.disableAnimationsOf(context);
     final banner = _errorMessage == null && _successMessage == null
         ? widget.bannerMessage
         : null;
+
+    final formColumn = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _AuthModeSwitcher(
+          mode: _mode,
+          onChanged: _switchMode,
+        ),
+        const SizedBox(height: 16),
+        if (banner != null) ...[
+          _AuthFeedbackBanner(
+            message: banner,
+            isError: true,
+          ),
+          const SizedBox(height: 12),
+        ],
+        if (_errorMessage != null) ...[
+          _AuthFeedbackBanner(
+            message: _errorMessage!,
+            isError: true,
+          ),
+          const SizedBox(height: 12),
+        ],
+        if (_successMessage != null) ...[
+          _AuthFeedbackBanner(
+            message: _successMessage!,
+            isError: false,
+          ),
+          const SizedBox(height: 12),
+        ],
+        EcoLayeredCard(
+          borderRadius: AppRadii.xl,
+          padding: const EdgeInsets.all(20),
+          child: AnimatedSize(
+            duration: disableAnimations ? Duration.zero : AppMotion.medium,
+            curve: AppMotion.standardCurve,
+            alignment: Alignment.topCenter,
+            child: AnimatedSwitcher(
+              duration: disableAnimations ? Duration.zero : AppMotion.fast,
+              child: _mode == AuthScreenMode.login
+                  ? KeyedSubtree(
+                      key: const ValueKey<AuthScreenMode>(AuthScreenMode.login),
+                      child: _buildLoginForm(),
+                    )
+                  : KeyedSubtree(
+                      key: const ValueKey<AuthScreenMode>(
+                        AuthScreenMode.register,
+                      ),
+                      child: _buildRegistrationForm(),
+                    ),
+            ),
+          ),
+        ),
+      ],
+    );
+
+    final brandHeader = Column(
+      crossAxisAlignment: CrossAxisAlignment.center,
+      children: [
+        const Center(child: EcoCycleLogo(markSize: 48)),
+        const SizedBox(height: 12),
+        EcoGlassSurface(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+          tintColor: AppColors.mintSurface,
+          borderColor: AppColors.softMintBorder,
+          child: const Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                Icons.eco_rounded,
+                size: 14,
+                color: AppColors.primaryGreen,
+              ),
+              SizedBox(width: 6),
+              Text(
+                'Together for a Cleaner India.',
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                  color: AppColors.deepForest,
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 14),
+        Text(
+          _mode == AuthScreenMode.login
+              ? 'Welcome back'
+              : 'Create your account',
+          textAlign: TextAlign.center,
+          style: textTheme.headlineMedium,
+        ),
+        const SizedBox(height: 6),
+        Text(
+          _mode == AuthScreenMode.login
+              ? 'Sign in to report waste, track cleanup progress, and explore live density maps.'
+              : 'Join EcoCycle to report neighborhood waste and monitor resolutions.',
+          textAlign: TextAlign.center,
+          style: textTheme.bodyMedium,
+        ),
+      ],
+    );
 
     return Scaffold(
       body: DecoratedBox(
@@ -177,69 +282,59 @@ class _AuthScreenState extends State<AuthScreen> {
           gradient: AppGradients.screenBackdrop,
         ),
         child: SafeArea(
-          child: Center(
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 480),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    const Center(child: EcoCycleLogo(markSize: 48)),
-                    const SizedBox(height: 16),
-                    Text(
-                      _mode == AuthScreenMode.login
-                          ? 'Welcome back to EcoCycle'
-                          : 'Join EcoCycle as a Citizen',
-                      textAlign: TextAlign.center,
-                      style: textTheme.headlineMedium,
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final isTabletOrDesktop = constraints.maxWidth >= 820;
+
+              return Center(
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 20,
+                    vertical: 24,
+                  ),
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(
+                      maxWidth: isTabletOrDesktop ? 920 : 480,
                     ),
-                    const SizedBox(height: 6),
-                    Text(
-                      _mode == AuthScreenMode.login
-                          ? 'Sign in to report waste, track cleanup progress, and discover nearby services.'
-                          : 'Create your citizen account to report neighborhood waste and monitor resolutions.',
-                      textAlign: TextAlign.center,
-                      style: textTheme.bodyMedium,
-                    ),
-                    const SizedBox(height: 20),
-                    _AuthModeSwitcher(
-                      mode: _mode,
-                      onChanged: _switchMode,
-                    ),
-                    const SizedBox(height: 16),
-                    if (banner != null) ...[
-                      _AuthFeedbackBanner(
-                        message: banner,
-                        isError: true,
-                      ),
-                      const SizedBox(height: 12),
-                    ],
-                    if (_errorMessage != null) ...[
-                      _AuthFeedbackBanner(
-                        message: _errorMessage!,
-                        isError: true,
-                      ),
-                      const SizedBox(height: 12),
-                    ],
-                    if (_successMessage != null) ...[
-                      _AuthFeedbackBanner(
-                        message: _successMessage!,
-                        isError: false,
-                      ),
-                      const SizedBox(height: 12),
-                    ],
-                    EcoLayeredCard(
-                      borderRadius: AppRadii.xl,
-                      padding: const EdgeInsets.all(20),
-                      child: _mode == AuthScreenMode.login
-                          ? _buildLoginForm()
-                          : _buildRegistrationForm(),
-                    ),
-                  ],
+                    child: isTabletOrDesktop
+                        ? Row(
+                            crossAxisAlignment: CrossAxisAlignment.center,
+                            children: [
+                              Expanded(
+                                flex: 5,
+                                child: EcoLayeredCard(
+                                  gradient: AppGradients.mintHeroSurface,
+                                  borderRadius: AppRadii.xl,
+                                  padding: const EdgeInsets.all(28),
+                                  child: Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      const FloatingEcoIllustration(size: 92),
+                                      const SizedBox(height: 18),
+                                      brandHeader,
+                                    ],
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 24),
+                              Expanded(
+                                flex: 6,
+                                child: formColumn,
+                              ),
+                            ],
+                          )
+                        : Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              brandHeader,
+                              const SizedBox(height: 20),
+                              formColumn,
+                            ],
+                          ),
+                  ),
                 ),
-              ),
-            ),
+              );
+            },
           ),
         ),
       ),

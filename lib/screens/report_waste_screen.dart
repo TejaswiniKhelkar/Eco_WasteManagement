@@ -5,12 +5,16 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../config/supabase_config.dart';
 import '../models/report_waste_models.dart';
+import '../models/ward_geospatial_models.dart';
 import '../models/waste_report.dart';
 import '../services/authority_discovery_service.dart';
 import '../services/camera_service.dart';
 import '../services/geocoding_service.dart';
 import '../services/image_compression_service.dart';
 import '../services/location_service.dart';
+import '../services/local_ward_geospatial_service.dart';
+import '../services/supabase_ward_geospatial_service.dart';
+import '../services/ward_geospatial_service.dart';
 import '../services/waste_report_service.dart';
 import '../theme/app_theme.dart';
 import '../utils/report_formatters.dart';
@@ -39,6 +43,7 @@ class ReportWasteScreen extends StatefulWidget {
     this.geocodingService = const PlacemarkGeocodingService(),
     this.reportService,
     this.authorityDiscoveryService,
+    this.wardGeospatialService,
     this.autoCaptureLocation = true,
     this.mapTileProvider,
     this.webCameraCapture,
@@ -55,6 +60,7 @@ class ReportWasteScreen extends StatefulWidget {
   final GeocodingService geocodingService;
   final WasteReportService? reportService;
   final AuthorityDiscoveryService? authorityDiscoveryService;
+  final WardGeospatialService? wardGeospatialService;
   final bool autoCaptureLocation;
   final TileProvider? mapTileProvider;
   final Future<PhotoPickResult> Function(BuildContext context)? webCameraCapture;
@@ -70,6 +76,7 @@ class _ReportWasteScreenState extends State<ReportWasteScreen> {
   late final CameraService _cameraService;
   late final WasteReportService _reportService;
   late final AuthorityDiscoveryService _authorityDiscoveryService;
+  late final WardGeospatialService _wardGeospatialService;
 
   Set<WasteCategory> _selectedCategories = <WasteCategory>{};
   String? _categoryErrorMessage;
@@ -86,6 +93,10 @@ class _ReportWasteScreenState extends State<ReportWasteScreen> {
   LocationStatus? _locationStatus;
   String? _locationErrorMessage;
   int _locationRequestSequence = 0;
+
+  bool _isDetectingWard = false;
+  WardDetectionResult? _wardDetectionResult;
+  int _wardRequestSequence = 0;
 
   bool _isDiscoveringAuthorities = false;
   AuthorityDiscoveryResult? _authorityResult;
@@ -104,6 +115,10 @@ class _ReportWasteScreenState extends State<ReportWasteScreen> {
                 client: Supabase.instance.client,
               )
             : const UnconfiguredAuthorityDiscoveryService());
+    _wardGeospatialService = widget.wardGeospatialService ??
+        ((SupabaseConfig.isConfigured && widget.reportService == null)
+            ? SupabaseWardGeospatialService(client: Supabase.instance.client)
+            : LocalWardGeospatialService(reportService: _reportService));
     if (widget.autoCaptureLocation) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) {
@@ -125,6 +140,8 @@ class _ReportWasteScreenState extends State<ReportWasteScreen> {
         photo: _attachedPhoto,
         coordinates: _coordinates,
         description: _descriptionController.text,
+        wardId: _wardDetectionResult?.wardId,
+        wardName: _wardDetectionResult?.wardName,
       );
 
   Future<void> _handlePickPhoto(PhotoSource source) async {
@@ -255,16 +272,20 @@ class _ReportWasteScreenState extends State<ReportWasteScreen> {
         _locationErrorMessage = null;
       });
       if (overridden.isValid) {
+        _detectWardForCoordinates(overridden);
         _discoverNearbyAuthorities(overridden);
       }
       return;
     }
 
     _authorityRequestSequence++;
+    _wardRequestSequence++;
     setState(() {
       _isFetchingLocation = true;
       _isResolvingAddress = false;
       _isLocationConfirmed = false;
+      _isDetectingWard = false;
+      _wardDetectionResult = null;
       _isDiscoveringAuthorities = false;
       _authorityResult = null;
       _locationErrorMessage = null;
@@ -306,6 +327,7 @@ class _ReportWasteScreenState extends State<ReportWasteScreen> {
       _locationErrorMessage = null;
     });
     ScaffoldMessenger.of(context).hideCurrentSnackBar();
+    _detectWardForCoordinates(captured);
     _discoverNearbyAuthorities(captured);
 
     final resolvedAddress = await widget.geocodingService.reverseGeocode(
@@ -319,6 +341,25 @@ class _ReportWasteScreenState extends State<ReportWasteScreen> {
       if (resolvedAddress != null && resolvedAddress.trim().isNotEmpty) {
         _coordinates = captured.copyWith(address: resolvedAddress);
       }
+    });
+  }
+
+  Future<void> _detectWardForCoordinates(GpsCoordinates coordinates) async {
+    if (!coordinates.isValid) return;
+    final requestId = ++_wardRequestSequence;
+    setState(() {
+      _isDetectingWard = true;
+    });
+
+    final result = await _wardGeospatialService.detectWard(
+      latitude: coordinates.latitude,
+      longitude: coordinates.longitude,
+    );
+    if (!mounted || requestId != _wardRequestSequence) return;
+
+    setState(() {
+      _isDetectingWard = false;
+      _wardDetectionResult = result;
     });
   }
 
@@ -804,6 +845,8 @@ class _ReportWasteScreenState extends State<ReportWasteScreen> {
                   settingsActionLabel: _settingsLabelForStatus(_locationStatus),
                   onCaptureLocation: _handleCaptureLocation,
                   mapTileProvider: widget.mapTileProvider,
+                  isDetectingWard: _isDetectingWard,
+                  wardDetectionResult: _wardDetectionResult,
                 ),
               );
 

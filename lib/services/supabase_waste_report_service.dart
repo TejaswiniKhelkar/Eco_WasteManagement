@@ -131,6 +131,7 @@ class SupabaseWasteReportService implements WasteReportService {
         'p_latitude': coordinates.latitude,
         'p_longitude': coordinates.longitude,
         'p_address_text': coordinates.address ?? coordinates.areaLabel,
+        'p_ward_id': draft.wardId,
         'p_storage_path': uploadedPath,
         'p_image_byte_size': previewBytes?.length,
       },

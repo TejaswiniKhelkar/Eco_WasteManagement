@@ -162,6 +162,7 @@ class PrivilegedWorkspaceScreen extends StatelessWidget {
     this.onOpenCleanlinessDashboard,
     this.onOpenAuthorityDashboard,
     this.onOpenCollectionWorkspace,
+    this.onOpenBoundaryManagement,
   });
 
   final AuthUserSession session;
@@ -172,6 +173,7 @@ class PrivilegedWorkspaceScreen extends StatelessWidget {
   final VoidCallback? onOpenCleanlinessDashboard;
   final VoidCallback? onOpenAuthorityDashboard;
   final VoidCallback? onOpenCollectionWorkspace;
+  final VoidCallback? onOpenBoundaryManagement;
 
   @override
   Widget build(BuildContext context) {
@@ -358,6 +360,19 @@ class PrivilegedWorkspaceScreen extends StatelessWidget {
                           icon: const Icon(Icons.insights_rounded, size: 19),
                           label: const Text(
                             'Open Cleanliness Intelligence Dashboard',
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                      ],
+                      if (onOpenBoundaryManagement != null) ...[
+                        OutlinedButton.icon(
+                          key: const ValueKey(
+                            'open_admin_boundary_manager_button',
+                          ),
+                          onPressed: onOpenBoundaryManagement,
+                          icon: const Icon(Icons.pentagon_outlined, size: 19),
+                          label: const Text(
+                            'Manage Municipal Ward Boundaries',
                           ),
                         ),
                         const SizedBox(height: 10),

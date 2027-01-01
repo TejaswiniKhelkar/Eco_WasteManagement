@@ -156,6 +156,8 @@ class WasteReportDraft {
     this.photo,
     this.coordinates,
     this.description = '',
+    this.wardId,
+    this.wardName,
   }) : categories = List<WasteCategory>.unmodifiable(
           categories != null
               ? categories.toSet().toList()
@@ -166,6 +168,8 @@ class WasteReportDraft {
   final ReportPhotoAttachment? photo;
   final GpsCoordinates? coordinates;
   final String description;
+  final String? wardId;
+  final String? wardName;
 
   /// Primary selected category required by the existing single-category schema.
   WasteCategory get category =>
@@ -195,6 +199,8 @@ class WasteReportDraft {
             categories: [item],
             photo: photo,
             coordinates: coordinates,
+            wardId: wardId,
+            wardName: wardName,
             description: baseDescription.isEmpty
                 ? 'Part of multi-category report ($combinedLabels).'
                 : '$baseDescription (Categories: $combinedLabels)',
@@ -207,6 +213,8 @@ class WasteReportDraft {
         'category': category.apiKey,
         'categories': [for (final item in categories) item.apiKey],
         'description': description.trim(),
+        'ward_id': wardId,
+        'ward_name': wardName,
         'photo_file_name': photo?.fileName,
         'photo_source': photo?.source.name,
         'location': coordinates?.toJson(),

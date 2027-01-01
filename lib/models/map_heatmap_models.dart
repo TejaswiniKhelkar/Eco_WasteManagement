@@ -1,7 +1,8 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:latlong2/latlong.dart';
 
-import '../theme/app_theme.dart';
 import 'map_viewport_models.dart';
 import 'report_waste_models.dart';
 import 'waste_report.dart';
@@ -261,31 +262,86 @@ abstract final class HeatmapAggregationEngine {
   }
 }
 
-/// Restrained emerald-to-yellow-to-red color scale keeping street labels
-/// readable on standard and satellite tiles.
+enum HeatmapDensityTier {
+  low('Low'),
+  moderate('Moderate'),
+  high('High'),
+  veryHigh('Very High');
+
+  const HeatmapDensityTier(this.label);
+
+  final String label;
+}
+
+/// Translucent Blue → Green → Yellow/Orange → Red density color gradient driven
+/// strictly by aggregated canonical active incident counts (`densityScore`),
+/// never arbitrary random weights or invented quantities.
 abstract final class HeatmapVisualScale {
+  static const Color lowBlue = Color(0xFF2563EB);
+  static const Color moderateGreen = Color(0xFF16A34A);
+  static const Color highOrange = Color(0xFFF59E0B);
+  static const Color veryHighRed = Color(0xFFDC2626);
+
+  /// Normalizes actual canonical incident density onto `[0.0, 1.0]` using a
+  /// minimum baseline peak of `4.0` active incidents per spatial cell so an
+  /// isolated single incident stays in the low (Blue) band rather than turning
+  /// red prematurely.
+  static double normalizedIntensity(
+    WasteHeatmapCell cell, {
+    required double maxDensity,
+  }) {
+    final safeMax = maxDensity.isFinite && maxDensity > 0 ? maxDensity : 4.0;
+    final baselineMax = math.max(safeMax, 4.0);
+    final score = cell.densityScore.isFinite && cell.densityScore > 0
+        ? cell.densityScore
+        : cell.activeIncidentCount.toDouble();
+    return (score / baselineMax).clamp(0.0, 1.0);
+  }
+
+  static HeatmapDensityTier tierForCell(
+    WasteHeatmapCell cell, {
+    required double maxDensity,
+  }) {
+    final t = normalizedIntensity(cell, maxDensity: maxDensity);
+    if (t <= 0.30) return HeatmapDensityTier.low;
+    if (t <= 0.58) return HeatmapDensityTier.moderate;
+    if (t <= 0.84) return HeatmapDensityTier.high;
+    return HeatmapDensityTier.veryHigh;
+  }
+
   static Color colorForCell(
     WasteHeatmapCell cell, {
     required double maxDensity,
   }) {
-    if (cell.activeIncidentCount <= 1 || maxDensity <= 1.0) {
-      return AppColors.primaryGreen;
+    final t = normalizedIntensity(cell, maxDensity: maxDensity);
+    if (t <= 0.25) {
+      return lowBlue;
     }
-    final ratio = (cell.densityScore / maxDensity).clamp(0.0, 1.0);
-    if (ratio >= 0.65) {
-      return AppColors.alertCoral;
+    if (t <= 0.50) {
+      return Color.lerp(lowBlue, moderateGreen, (t - 0.25) / 0.25) ??
+          moderateGreen;
     }
-    return AppColors.warningAmber;
+    if (t <= 0.75) {
+      return Color.lerp(moderateGreen, highOrange, (t - 0.50) / 0.25) ??
+          highOrange;
+    }
+    return Color.lerp(highOrange, veryHighRed, (t - 0.75) / 0.25) ??
+        veryHighRed;
   }
 
   static double fillOpacityForCell(
     WasteHeatmapCell cell, {
     required double maxDensity,
   }) {
-    if (cell.activeIncidentCount <= 1 || maxDensity <= 1.0) {
-      return 0.16;
-    }
-    final ratio = (cell.densityScore / maxDensity).clamp(0.0, 1.0);
-    return 0.18 + (ratio * 0.20);
+    final t = normalizedIntensity(cell, maxDensity: maxDensity);
+    return (0.18 + (t * 0.20)).clamp(0.18, 0.38);
+  }
+
+  static double haloOpacityForCell(
+    WasteHeatmapCell cell, {
+    required double maxDensity,
+  }) {
+    return (fillOpacityForCell(cell, maxDensity: maxDensity) * 0.42)
+        .clamp(0.07, 0.16);
   }
 }

@@ -108,6 +108,7 @@ class SampleWasteReportService implements WasteReportService {
       reportedAt: DateTime.now(),
       status: WasteReportStatus.submitted,
       locationLabel: coordinates.address ?? coordinates.areaLabel,
+      areaId: draft.wardId,
     );
 
     _reports.insert(0, created);

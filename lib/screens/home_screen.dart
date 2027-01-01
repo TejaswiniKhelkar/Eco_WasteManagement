@@ -1,8 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../config/supabase_config.dart';
 import '../models/auth_models.dart';
 import '../models/home_models.dart';
+import '../models/report_waste_models.dart';
+import '../services/authority_discovery_service.dart';
 import '../services/location_service.dart';
 import '../services/notification_service.dart';
 import '../services/waste_report_service.dart';
@@ -10,23 +14,27 @@ import '../theme/app_theme.dart';
 import '../widgets/cleanliness_overview_card.dart';
 import '../widgets/design_system/design_system.dart';
 import '../widgets/home_header.dart';
+import '../widgets/home_quick_actions.dart';
 import '../widgets/nearby_hotspots_section.dart';
 import '../widgets/recent_reports_section.dart';
+import '../widgets/report_waste/nearby_authorities_card.dart';
 import '../widgets/report_waste_button.dart';
+import '../widgets/section_header.dart';
 import '../widgets/waste_tips_section.dart';
 import 'notifications/notification_center_screen.dart';
 import 'report_waste_screen.dart';
 import 'segregation_guide_screen.dart';
 
-/// Main EcoCycle home dashboard with 3D-inspired layered cards, animated
-/// eco emblem, cleanliness gauge, quick reporting CTA, nearby hotspots,
-/// recent reports, and daily waste management tips.
+/// Main EcoCycle home dashboard with minimal copy, icon-led quick actions,
+/// camera waste reporting, live heatmap entry, nearby services, and
+/// cleanliness progress.
 class HomeScreen extends StatefulWidget {
   const HomeScreen({
     super.key,
     required this.onNavigateToTab,
     this.reportService,
     this.locationService = const GeolocatorLocationService(),
+    this.authorityDiscoveryService,
     this.userName = 'Maya',
     this.notificationService,
     this.session,
@@ -36,6 +44,7 @@ class HomeScreen extends StatefulWidget {
   final ValueChanged<int> onNavigateToTab;
   final WasteReportService? reportService;
   final LocationService locationService;
+  final AuthorityDiscoveryService? authorityDiscoveryService;
   final String userName;
   final NotificationService? notificationService;
   final AuthUserSession? session;
@@ -47,6 +56,12 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends State<HomeScreen> {
   final Set<String> _bookmarkedTipIds = {'t1'};
+
+  AuthorityDiscoveryService get _authorityService =>
+      widget.authorityDiscoveryService ??
+      (SupabaseConfig.isConfigured
+          ? SupabaseAuthorityDiscoveryService(client: Supabase.instance.client)
+          : const UnconfiguredAuthorityDiscoveryService());
 
   void _showMessage(String message) {
     ScaffoldMessenger.of(context)
@@ -70,6 +85,21 @@ class _HomeScreenState extends State<HomeScreen> {
     Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (_) => const SegregationGuideScreen(),
+      ),
+    );
+  }
+
+  void _openNearbyServices() {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: AppColors.cardSurface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (_) => _NearbyCollectionServicesSheet(
+        locationService: widget.locationService,
+        authorityService: _authorityService,
       ),
     );
   }
@@ -113,7 +143,6 @@ class _HomeScreenState extends State<HomeScreen> {
       ),
       child: Stack(
         children: [
-          // Subtle ambient soft-mint aura behind the hero zone.
           Positioned(
             top: -70,
             right: -50,
@@ -173,7 +202,7 @@ class _HomeScreenState extends State<HomeScreen> {
                                     onNotificationTap: _openNotifications,
                                   ),
                           ),
-                          const SizedBox(height: 12),
+                          const SizedBox(height: 14),
                           if (isWideLayout)
                             EcoEntranceTransition(
                               order: 1,
@@ -182,8 +211,20 @@ class _HomeScreenState extends State<HomeScreen> {
                                 children: [
                                   const Expanded(
                                     flex: 7,
-                                    child: CleanlinessOverviewCard(
-                                      overview: overview,
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.stretch,
+                                      children: [
+                                        SectionHeader(
+                                          title: 'Cleanliness Progress',
+                                          subtitle:
+                                              'Verified community resolution tracking',
+                                        ),
+                                        SizedBox(height: 10),
+                                        CleanlinessOverviewCard(
+                                          overview: overview,
+                                        ),
+                                      ],
                                     ),
                                   ),
                                   const SizedBox(width: 18),
@@ -205,38 +246,73 @@ class _HomeScreenState extends State<HomeScreen> {
                               ),
                             )
                           else ...[
-                            const EcoEntranceTransition(
+                            EcoEntranceTransition(
                               order: 1,
-                              child: CleanlinessOverviewCard(
-                                overview: overview,
+                              child: ReportWasteButton(
+                                onPressed: _openReportWaste,
                               ),
                             ),
                             const SizedBox(height: 14),
                             EcoEntranceTransition(
                               order: 2,
-                              child: ReportWasteButton(
-                                onPressed: _openReportWaste,
+                              child: HomeQuickActions(
+                                onOpenHeatmap: () => widget.onNavigateToTab(1),
+                                onOpenMyReports: () =>
+                                    widget.onNavigateToTab(2),
+                                onOpenNearbyServices: _openNearbyServices,
+                                onOpenSegregationGuide: _openSegregationGuide,
+                              ),
+                            ),
+                            const SizedBox(height: 20),
+                            const EcoEntranceTransition(
+                              order: 3,
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  SectionHeader(
+                                    title: 'Cleanliness Progress',
+                                    subtitle:
+                                        'Verified neighborhood resolution status',
+                                  ),
+                                  SizedBox(height: 10),
+                                  CleanlinessOverviewCard(
+                                    overview: overview,
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                          if (isWideLayout) ...[
+                            const SizedBox(height: AppSpacing.lg),
+                            EcoEntranceTransition(
+                              order: 2,
+                              child: HomeQuickActions(
+                                onOpenHeatmap: () => widget.onNavigateToTab(1),
+                                onOpenMyReports: () =>
+                                    widget.onNavigateToTab(2),
+                                onOpenNearbyServices: _openNearbyServices,
+                                onOpenSegregationGuide: _openSegregationGuide,
                               ),
                             ),
                           ],
                           const SizedBox(height: AppSpacing.xl),
                           EcoEntranceTransition(
                             order: 3,
+                            child: RecentReportsSection(
+                              reportService: widget.reportService,
+                              locationService: widget.locationService,
+                              onViewAllTap: () => widget.onNavigateToTab(2),
+                            ),
+                          ),
+                          const SizedBox(height: AppSpacing.xl),
+                          EcoEntranceTransition(
+                            order: 4,
                             child: NearbyHotspotsSection(
                               hotspots: EcoCycleSampleData.nearbyHotspots,
                               onViewMapTap: () => widget.onNavigateToTab(1),
                               onHotspotTap: (hotspot) => _showMessage(
                                 '${hotspot.title} • ${hotspot.wasteType}',
                               ),
-                            ),
-                          ),
-                          const SizedBox(height: AppSpacing.xl),
-                          EcoEntranceTransition(
-                            order: 4,
-                            child: RecentReportsSection(
-                              reportService: widget.reportService,
-                              locationService: widget.locationService,
-                              onViewAllTap: () => widget.onNavigateToTab(2),
                             ),
                           ),
                           const SizedBox(height: AppSpacing.xl),
@@ -259,6 +335,144 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _NearbyCollectionServicesSheet extends StatefulWidget {
+  const _NearbyCollectionServicesSheet({
+    required this.locationService,
+    required this.authorityService,
+  });
+
+  final LocationService locationService;
+  final AuthorityDiscoveryService authorityService;
+
+  @override
+  State<_NearbyCollectionServicesSheet> createState() =>
+      _NearbyCollectionServicesSheetState();
+}
+
+class _NearbyCollectionServicesSheetState
+    extends State<_NearbyCollectionServicesSheet> {
+  bool _isLoading = true;
+  GpsCoordinates? _coordinates;
+  String? _locationError;
+  AuthorityDiscoveryResult? _result;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadNearbyServices();
+  }
+
+  Future<void> _loadNearbyServices() async {
+    setState(() {
+      _isLoading = true;
+      _locationError = null;
+    });
+
+    final gps = await widget.locationService.fetchCurrentLocation();
+    if (!mounted) return;
+
+    if (!gps.isSuccess || gps.coordinates == null || !gps.coordinates!.isValid) {
+      setState(() {
+        _isLoading = false;
+        _coordinates = null;
+        _locationError =
+            gps.message ?? 'Enable location access to find nearby services.';
+      });
+      return;
+    }
+
+    final coords = gps.coordinates!;
+    final result = await widget.authorityService.discoverNearbyAuthorities(
+      latitude: coords.latitude,
+      longitude: coords.longitude,
+    );
+    if (!mounted) return;
+
+    setState(() {
+      _isLoading = false;
+      _coordinates = coords;
+      _result = result;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final textTheme = Theme.of(context).textTheme;
+
+    return SafeArea(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(20, 14, 20, 24),
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Center(
+                child: Container(
+                  width: 40,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: AppColors.subtleDivider,
+                    borderRadius: BorderRadius.circular(AppRadii.pill),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 14),
+              Text('Nearby Collection Services', style: textTheme.titleLarge),
+              const SizedBox(height: 4),
+              Text(
+                'Registered municipal authorities and waste collection teams within 20 km of your GPS location.',
+                style: textTheme.bodyMedium,
+              ),
+              const SizedBox(height: 14),
+              if (_locationError != null && !_isLoading)
+                Container(
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: AppColors.warningAmberBg,
+                    borderRadius: BorderRadius.circular(AppRadii.md),
+                  ),
+                  child: Row(
+                    children: [
+                      const Icon(
+                        Icons.location_off_rounded,
+                        size: 18,
+                        color: AppColors.warningAmber,
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          _locationError!,
+                          style: const TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w600,
+                            color: AppColors.warningAmber,
+                          ),
+                        ),
+                      ),
+                      TextButton(
+                        onPressed: _loadNearbyServices,
+                        child: const Text('Retry'),
+                      ),
+                    ],
+                  ),
+                )
+              else
+                NearbyAuthoritiesCard(
+                  hasValidCoordinates: _coordinates?.isValid ?? false,
+                  isLocationConfirmed: _coordinates?.isValid ?? false,
+                  isLoading: _isLoading,
+                  result: _result,
+                  onRetry: _loadNearbyServices,
+                ),
+            ],
+          ),
+        ),
       ),
     );
   }

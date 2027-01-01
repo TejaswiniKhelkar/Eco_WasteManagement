@@ -180,7 +180,7 @@ class HomeHeader extends StatelessWidget {
                           ),
                           const SizedBox(height: 3),
                           Text(
-                            'Track neighborhood cleanliness and help keep your community green.',
+                            'Help keep your community clean and green.',
                             style: textTheme.bodyMedium?.copyWith(
                               color: AppColors.textSecondary,
                               fontSize: 13,

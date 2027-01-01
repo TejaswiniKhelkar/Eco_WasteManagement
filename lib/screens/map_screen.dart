@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
@@ -10,10 +11,15 @@ import '../models/map_cluster_models.dart';
 import '../models/map_heatmap_models.dart';
 import '../models/map_viewport_models.dart';
 import '../models/report_waste_models.dart';
+import '../models/ward_geospatial_models.dart';
 import '../models/waste_report.dart';
 import '../services/location_service.dart';
+import '../services/local_ward_geospatial_service.dart';
 import '../services/map_heatmap_service.dart';
 import '../services/map_incident_service.dart';
+import '../services/supabase_ward_geospatial_service.dart';
+import '../services/supabase_waste_report_service.dart';
+import '../services/ward_geospatial_service.dart';
 import '../services/waste_report_service.dart';
 import '../theme/app_theme.dart';
 import '../utils/waste_report_styles.dart';
@@ -37,14 +43,21 @@ class MapScreen extends StatefulWidget {
     this.reportService,
     this.mapIncidentService,
     this.mapHeatmapService,
+    this.wardGeospatialService,
     this.tileProvider,
     this.focusedReport,
+    this.osmTileUrlTemplate,
+    this.osmAttribution,
+    this.osmUserAgentPackageName,
     this.satelliteTileUrlTemplate,
     this.satelliteAttribution,
     this.viewportPageLimit = 200,
     this.heatmapCellLimit = 150,
     this.viewportDebounceDuration = const Duration(milliseconds: 350),
     this.initialClusteringEnabled = true,
+    this.initialShowWardBoundaries = false,
+    this.initialSelectedWardId,
+    this.citizenHeatmapMode = false,
     this.clusterRadiusPixels = IncidentClusteringEngine.defaultClusterRadiusPixels,
     this.initialZoom = _defaultZoomValue,
   });
@@ -53,18 +66,27 @@ class MapScreen extends StatefulWidget {
 
   /// Controls whether GPS fetching starts automatically when embedded in tabs.
   final bool isActive;
+  /// When true (normal citizen map), individual community incident markers and
+  /// clustering are hidden and active garbage density heatmap renders by default.
+  final bool citizenHeatmapMode;
   final LocationService locationService;
   final WasteReportService? reportService;
   final MapIncidentService? mapIncidentService;
   final MapHeatmapService? mapHeatmapService;
+  final WardGeospatialService? wardGeospatialService;
   final TileProvider? tileProvider;
   final WasteReport? focusedReport;
+  final String? osmTileUrlTemplate;
+  final String? osmAttribution;
+  final String? osmUserAgentPackageName;
   final String? satelliteTileUrlTemplate;
   final String? satelliteAttribution;
   final int viewportPageLimit;
   final int heatmapCellLimit;
   final Duration viewportDebounceDuration;
   final bool initialClusteringEnabled;
+  final bool initialShowWardBoundaries;
+  final String? initialSelectedWardId;
   final double clusterRadiusPixels;
   final double initialZoom;
 
@@ -81,7 +103,9 @@ class _MapScreenState extends State<MapScreen> {
   late final WasteReportService _reportService;
   late final MapIncidentService _mapIncidentService;
   late final MapHeatmapService _mapHeatmapService;
+  late final WardGeospatialService _wardGeospatialService;
   late final TileProvider _tileProvider;
+  late final bool _ownsTileProvider;
 
   Timer? _viewportDebounceTimer;
   MapBoundingBox? _lastFetchedBounds;
@@ -90,10 +114,13 @@ class _MapScreenState extends State<MapScreen> {
 
   GpsCoordinates? _coordinates;
   bool _isFetchingLocation = false;
+  bool _isLiveTrackingActive = false;
   bool _hasRequestedInitialLocation = false;
   bool _userHasInteracted = false;
   LocationStatus? _locationStatus;
   String? _locationError;
+  StreamSubscription<LocationFetchResult>? _locationSubscription;
+  int _locationRequestSequence = 0;
 
   List<WasteIncidentMarkerItem> _incidents = const [];
   int _incidentsVersion = 0;
@@ -108,36 +135,70 @@ class _MapScreenState extends State<MapScreen> {
 
   List<WasteHeatmapCell> _heatmapCells = const [];
   double _heatmapMaxDensity = 0.0;
+  int _heatmapTotalActiveIncidents = 0;
   bool _showHeatmap = false;
   bool _isLoadingHeatmap = false;
   String? _heatmapError;
   int _heatmapRequestSequence = 0;
+
+  bool _showWardBoundaries = false;
+  bool _isLoadingWards = false;
+  String? _wardsError;
+  String? _outsideBoundaryNotice;
+  List<WardBoundaryRecord> _wardBoundaries = const [];
+  WardBoundaryRecord? _selectedWard;
+  int _wardRequestSequence = 0;
 
   WasteCategory? _selectedCategory;
   MapStatusFilter _statusFilter = const MapStatusFilter.all();
   WasteReport? _selectedReport;
   MapBaseLayer _baseLayer = MapBaseLayer.standard;
   bool _hasTileLoadError = false;
+  int _failedTileCount = 0;
+  String? _tileErrorMessage;
   int _viewportRequestSequence = 0;
 
   @override
   void initState() {
     super.initState();
     _currentZoom = widget.initialZoom;
-    _enableClustering = widget.initialClusteringEnabled;
+    _enableClustering =
+        widget.citizenHeatmapMode ? false : widget.initialClusteringEnabled;
+    _showWardBoundaries = widget.initialShowWardBoundaries;
+    _showHeatmap = widget.citizenHeatmapMode;
     _reportService = widget.reportService ?? SampleWasteReportService();
+    final canUseSupabaseServices = SupabaseConfig.isConfigured &&
+        (widget.reportService == null ||
+            widget.reportService is SupabaseWasteReportService);
     _mapIncidentService = widget.mapIncidentService ??
-        ((SupabaseConfig.isConfigured && widget.reportService == null)
+        (canUseSupabaseServices
             ? SupabaseMapIncidentService(client: Supabase.instance.client)
             : LocalMapIncidentService(reportService: _reportService));
     _mapHeatmapService = widget.mapHeatmapService ??
-        ((SupabaseConfig.isConfigured && widget.reportService == null)
+        (canUseSupabaseServices
             ? SupabaseMapHeatmapService(client: Supabase.instance.client)
-            : LocalMapHeatmapService(reportService: _reportService));
+            : (widget.citizenHeatmapMode && widget.reportService == null
+                ? const UnconfiguredMapHeatmapService()
+                : LocalMapHeatmapService(reportService: _reportService)));
+    _wardGeospatialService = widget.wardGeospatialService ??
+        (canUseSupabaseServices
+            ? SupabaseWardGeospatialService(client: Supabase.instance.client)
+            : LocalWardGeospatialService(reportService: _reportService));
+    _ownsTileProvider = widget.tileProvider == null;
     _tileProvider = widget.tileProvider ?? NetworkTileProvider();
     _reportService.changes.addListener(_onReportsChanged);
     _selectedReport = widget.focusedReport;
-    _loadViewportIncidents();
+    if (!widget.citizenHeatmapMode) {
+      _loadViewportIncidents();
+    } else {
+      _isLoadingIncidents = false;
+    }
+    if (_showHeatmap) {
+      _loadHeatmapCells();
+    }
+    if (_showWardBoundaries) {
+      _loadWardBoundaries();
+    }
     if (widget.isActive) {
       _hasRequestedInitialLocation = true;
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -151,11 +212,21 @@ class _MapScreenState extends State<MapScreen> {
   @override
   void didUpdateWidget(covariant MapScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.isActive &&
-        !oldWidget.isActive &&
-        !_hasRequestedInitialLocation) {
-      _hasRequestedInitialLocation = true;
-      _fetchCurrentLocation();
+    if (oldWidget.isActive && !widget.isActive) {
+      _locationRequestSequence++;
+      _stopLocationStream();
+      if (_isFetchingLocation) {
+        setState(() {
+          _isFetchingLocation = false;
+        });
+      }
+    } else if (widget.isActive && !oldWidget.isActive) {
+      if (!_hasRequestedInitialLocation) {
+        _hasRequestedInitialLocation = true;
+        _fetchCurrentLocation();
+      } else if (_coordinates != null && _locationSubscription == null) {
+        _startLocationStreamIfSupported();
+      }
     }
 
     final newFocus = widget.focusedReport;
@@ -177,17 +248,27 @@ class _MapScreenState extends State<MapScreen> {
 
   @override
   void dispose() {
+    _locationRequestSequence++;
+    _stopLocationStream();
     _viewportDebounceTimer?.cancel();
     _reportService.changes.removeListener(_onReportsChanged);
     _tileResetController.close();
     _mapController.dispose();
+    if (_ownsTileProvider) {
+      _tileProvider.dispose();
+    }
     super.dispose();
   }
 
   void _onReportsChanged() {
-    _loadViewportIncidents();
+    if (!widget.citizenHeatmapMode) {
+      _loadViewportIncidents();
+    }
     if (_showHeatmap) {
       _loadHeatmapCells();
+    }
+    if (_showWardBoundaries) {
+      _loadWardBoundaries();
     }
   }
 
@@ -196,6 +277,27 @@ class _MapScreenState extends State<MapScreen> {
     if (coords == null) return null;
     return LatLng(coords.latitude, coords.longitude);
   }
+
+  String get _effectiveOsmUrl {
+    final override = widget.osmTileUrlTemplate?.trim();
+    if (override != null && override.isNotEmpty) return override;
+    return SupabaseConfig.resolvedOsmTileUrl;
+  }
+
+  String get _effectiveOsmAttribution {
+    final override = widget.osmAttribution?.trim();
+    if (override != null && override.isNotEmpty) return override;
+    return SupabaseConfig.resolvedOsmAttribution;
+  }
+
+  String get _effectiveUserAgent {
+    final override = widget.osmUserAgentPackageName?.trim();
+    if (override != null && override.isNotEmpty) return override;
+    return SupabaseConfig.resolvedOsmUserAgent;
+  }
+
+  bool get _hasValidOsmUrl =>
+      SupabaseConfig.isValidTileTemplate(_effectiveOsmUrl);
 
   String get _effectiveSatelliteUrl =>
       (widget.satelliteTileUrlTemplate ??
@@ -253,11 +355,14 @@ class _MapScreenState extends State<MapScreen> {
     _viewportDebounceTimer = Timer(widget.viewportDebounceDuration, () {
       if (!mounted) return;
       final settledBounds = _currentBoundingBox();
-      if (boundsMoved) {
+      if (!widget.citizenHeatmapMode && boundsMoved) {
         _loadViewportIncidents(boundsOverride: settledBounds);
       }
       if (_showHeatmap && (boundsMoved || zoomChangedForHeatmap)) {
         _loadHeatmapCells(boundsOverride: settledBounds);
+      }
+      if (_showWardBoundaries && boundsMoved) {
+        _loadWardBoundaries();
       }
     });
   }
@@ -387,8 +492,35 @@ class _MapScreenState extends State<MapScreen> {
         _lastHeatmapZoom = targetZoom;
         _heatmapCells = validCells;
         _heatmapMaxDensity = result.maxCellDensity;
+        _heatmapTotalActiveIncidents = result.totalActiveIncidents;
         _isLoadingHeatmap = false;
         _heatmapError = null;
+      });
+    } on MapHeatmapUnavailableException catch (error) {
+      if (!mounted ||
+          !_showHeatmap ||
+          requestId != _heatmapRequestSequence) {
+        return;
+      }
+      setState(() {
+        _heatmapCells = const [];
+        _heatmapMaxDensity = 0.0;
+        _heatmapTotalActiveIncidents = 0;
+        _isLoadingHeatmap = false;
+        _heatmapError = error.message;
+      });
+    } on StateError catch (error) {
+      if (!mounted ||
+          !_showHeatmap ||
+          requestId != _heatmapRequestSequence) {
+        return;
+      }
+      setState(() {
+        _heatmapCells = const [];
+        _heatmapMaxDensity = 0.0;
+        _heatmapTotalActiveIncidents = 0;
+        _isLoadingHeatmap = false;
+        _heatmapError = error.message;
       });
     } catch (_) {
       if (!mounted ||
@@ -417,16 +549,87 @@ class _MapScreenState extends State<MapScreen> {
     return List<WasteIncidentMarkerItem>.unmodifiable(merged);
   }
 
+  void _stopLocationStream() {
+    _locationSubscription?.cancel();
+    _locationSubscription = null;
+    _isLiveTrackingActive = false;
+  }
+
+  void _startLocationStreamIfSupported() {
+    if (!mounted || !widget.isActive || _locationSubscription != null) return;
+    final service = widget.locationService;
+    if (service is! LiveLocationService) return;
+
+    _locationSubscription = service.watchLocation().listen(
+      (result) {
+        if (!mounted || !widget.isActive) return;
+
+        if (result.isSuccess && result.coordinates != null) {
+          final previous = _coordinates;
+          final next = result.coordinates!;
+          final target = LatLng(next.latitude, next.longitude);
+          setState(() {
+            _coordinates = next;
+            _locationStatus = LocationStatus.success;
+            _locationError = null;
+            _isLiveTrackingActive = true;
+          });
+
+          final movedEnough = previous == null ||
+              const Distance().as(
+                    LengthUnit.Meter,
+                    LatLng(previous.latitude, previous.longitude),
+                    target,
+                  ) >=
+                  15.0;
+          if (movedEnough && _selectedReport == null && !_userHasInteracted) {
+            _mapController.move(target, _currentZoom);
+            _scheduleViewportRefresh();
+          }
+          return;
+        }
+
+        final revoked = result.status == LocationStatus.permissionDenied ||
+            result.status == LocationStatus.permissionDeniedForever;
+        final fatal = revoked || result.status == LocationStatus.serviceDisabled;
+        if (fatal) {
+          _stopLocationStream();
+        }
+        setState(() {
+          _isLiveTrackingActive = false;
+          if (revoked) {
+            _coordinates = null;
+          }
+          _locationStatus = result.status;
+          _locationError =
+              result.message ?? 'Location updates paused. Tap Retry.';
+        });
+      },
+      onError: (_) {
+        if (!mounted) return;
+        _stopLocationStream();
+        setState(() {
+          _isLiveTrackingActive = false;
+          _locationStatus = LocationStatus.error;
+          _locationError =
+              'Location stream encountered an error. Tap Retry to resume.';
+        });
+      },
+      cancelOnError: false,
+    );
+  }
+
   Future<void> _fetchCurrentLocation() async {
     if (_isFetchingLocation) return;
 
+    final requestId = ++_locationRequestSequence;
     setState(() {
       _isFetchingLocation = true;
       _locationError = null;
     });
 
     final result = await widget.locationService.fetchCurrentLocation();
-    if (!mounted) return;
+    if (!mounted || requestId != _locationRequestSequence) return;
 
     if (result.isSuccess && result.coordinates != null) {
       final coords = result.coordinates!;
@@ -450,17 +653,30 @@ class _MapScreenState extends State<MapScreen> {
             (target.longitude - previousCenter.centerLon).abs() >=
                 (previousCenter.lonSpan * 0.12);
         if (movedToNewLocation) {
-          _loadViewportIncidents();
+          if (!widget.citizenHeatmapMode) {
+            _loadViewportIncidents();
+          }
           if (_showHeatmap) {
             _loadHeatmapCells();
           }
+          if (_showWardBoundaries) {
+            _loadWardBoundaries();
+          }
         }
       }
+      _startLocationStreamIfSupported();
       return;
     }
 
+    _stopLocationStream();
+    final revoked = result.status == LocationStatus.permissionDenied ||
+        result.status == LocationStatus.permissionDeniedForever;
     setState(() {
       _isFetchingLocation = false;
+      _isLiveTrackingActive = false;
+      if (revoked) {
+        _coordinates = null;
+      }
       _locationStatus = result.status;
       _locationError =
           result.message ?? 'Unable to retrieve your current GPS location.';
@@ -468,21 +684,51 @@ class _MapScreenState extends State<MapScreen> {
   }
 
   void _handleTileError(TileImage tile, Object error, StackTrace? stackTrace) {
-    if (!mounted || _hasTileLoadError) return;
+    if (!mounted) return;
+    final detail = error.toString().toLowerCase();
+    final isRateLimited =
+        detail.contains('429') || detail.contains('too many requests');
+    final nextMessage = isRateLimited
+        ? 'Tile server rate limit reached (HTTP 429). Please pause zooming briefly or retry.'
+        : 'Map tiles failed to load. Check your network connection.';
+    if (_hasTileLoadError && _tileErrorMessage == nextMessage) {
+      _failedTileCount++;
+      return;
+    }
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || _hasTileLoadError) return;
+      if (!mounted) return;
       setState(() {
         _hasTileLoadError = true;
+        _failedTileCount++;
+        _tileErrorMessage = nextMessage;
       });
     });
   }
 
-  void _retryTiles() {
-    if (_hasTileLoadError) {
-      setState(() {
-        _hasTileLoadError = false;
+  Widget _buildPolicyTileWidget(
+    BuildContext context,
+    Widget tileWidget,
+    TileImage tile,
+  ) {
+    if (_hasTileLoadError && tile.loadFinishedAt != null && !tile.loadError) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || !_hasTileLoadError) return;
+        setState(() {
+          _hasTileLoadError = false;
+          _failedTileCount = 0;
+          _tileErrorMessage = null;
+        });
       });
     }
+    return tileWidget;
+  }
+
+  void _retryTiles() {
+    setState(() {
+      _hasTileLoadError = false;
+      _failedTileCount = 0;
+      _tileErrorMessage = null;
+    });
     if (!_tileResetController.isClosed) {
       _tileResetController.add(null);
     }
@@ -493,6 +739,8 @@ class _MapScreenState extends State<MapScreen> {
     setState(() {
       _baseLayer = layer;
       _hasTileLoadError = false;
+      _failedTileCount = 0;
+      _tileErrorMessage = null;
     });
   }
 
@@ -500,7 +748,9 @@ class _MapScreenState extends State<MapScreen> {
     setState(() {
       _selectedCategory = category;
     });
-    _loadViewportIncidents();
+    if (!widget.citizenHeatmapMode) {
+      _loadViewportIncidents();
+    }
     if (_showHeatmap) {
       _loadHeatmapCells();
     }
@@ -525,6 +775,99 @@ class _MapScreenState extends State<MapScreen> {
       _enableClustering = !_enableClustering;
       _rebuildClustersIfNeeded();
     });
+  }
+
+  void _toggleWardBoundaries() {
+    final nextValue = !_showWardBoundaries;
+    setState(() {
+      _showWardBoundaries = nextValue;
+      _outsideBoundaryNotice = null;
+      if (!nextValue) {
+        _isLoadingWards = false;
+        _wardsError = null;
+        _selectedWard = null;
+      }
+    });
+    if (nextValue) {
+      _loadWardBoundaries();
+    }
+  }
+
+  Future<void> _loadWardBoundaries() async {
+    final requestId = ++_wardRequestSequence;
+    setState(() {
+      _isLoadingWards = true;
+      _wardsError = null;
+    });
+
+    try {
+      final bounds = _currentBoundingBox();
+      final fetched = await _wardGeospatialService.fetchWardBoundaries(
+        bounds: bounds,
+        includeMissingBoundaries: true,
+      );
+      if (!mounted || requestId != _wardRequestSequence) return;
+
+      WardBoundaryRecord? nextSelected = _selectedWard;
+      final targetId = widget.initialSelectedWardId ?? _selectedWard?.wardId;
+      if (targetId != null) {
+        for (final w in fetched) {
+          if (w.wardId == targetId) {
+            nextSelected = w;
+            break;
+          }
+        }
+      }
+
+      setState(() {
+        _wardBoundaries = fetched;
+        _selectedWard = nextSelected;
+        _isLoadingWards = false;
+        _wardsError = null;
+      });
+    } on WardGeospatialException catch (err) {
+      if (!mounted || requestId != _wardRequestSequence) return;
+      setState(() {
+        _isLoadingWards = false;
+        _wardsError = err.message;
+      });
+    } catch (_) {
+      if (!mounted || requestId != _wardRequestSequence) return;
+      setState(() {
+        _isLoadingWards = false;
+        _wardsError = 'Unable to load ward boundaries right now.';
+      });
+    }
+  }
+
+  void _handleWardMapTap(LatLng tapped) {
+    if (_selectedReport != null) {
+      setState(() => _selectedReport = null);
+    }
+    if (!_showWardBoundaries) return;
+
+    final detection = WardGeometryEngine.detectBestWard(
+      latitude: tapped.latitude,
+      longitude: tapped.longitude,
+      wards: _wardBoundaries,
+    );
+    if (detection.isDetected) {
+      for (final w in _wardBoundaries) {
+        if (w.wardId == detection.wardId) {
+          setState(() {
+            _selectedWard = w;
+            _outsideBoundaryNotice = null;
+          });
+          return;
+        }
+      }
+    } else if (_wardBoundaries.any((w) => w.hasRenderablePolygons)) {
+      setState(() {
+        _selectedWard = null;
+        _outsideBoundaryNotice =
+            'Tapped point (${tapped.latitude.toStringAsFixed(4)}, ${tapped.longitude.toStringAsFixed(4)}) is outside registered ward boundaries.';
+      });
+    }
   }
 
   void _onSelectCluster(IncidentMapCluster cluster) {
@@ -635,10 +978,51 @@ class _MapScreenState extends State<MapScreen> {
     );
   }
 
+  void _openAttributionDialog(String attributionText, String tileUrlText) {
+    showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Map Data & Attribution'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              attributionText,
+              style: const TextStyle(
+                fontWeight: FontWeight.w700,
+                color: AppColors.deepForest,
+              ),
+            ),
+            const SizedBox(height: 8),
+            const Text(
+              'OpenStreetMap map data is open data licensed under the Open Data Commons Open Database License (ODbL) by the OpenStreetMap Foundation (openstreetmap.org/copyright).',
+              style: TextStyle(fontSize: 13, height: 1.4),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              'Tile provider: $tileUrlText\nPolicy: Viewport-bounded loading with maxNativeZoom 19 and tap-ignore caching.',
+              style: const TextStyle(
+                fontSize: 11.5,
+                color: AppColors.textSecondary,
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: const Text('Close'),
+          ),
+        ],
+      ),
+    );
+  }
+
   void _zoomBy(double delta) {
     _userHasInteracted = true;
     final camera = _mapController.camera;
-    final nextZoom = (camera.zoom + delta).clamp(3.0, 18.0);
+    final nextZoom = (camera.zoom + delta).clamp(3.0, 19.0);
     setState(() {
       _currentZoom = nextZoom;
       _rebuildClustersIfNeeded();
@@ -664,7 +1048,16 @@ class _MapScreenState extends State<MapScreen> {
     _fetchCurrentLocation();
   }
 
+  bool get _canOpenPlatformSettings {
+    final service = widget.locationService;
+    if (service is LiveLocationService) {
+      return service.canOpenPlatformSettings;
+    }
+    return !kIsWeb;
+  }
+
   VoidCallback? _openSettingsCallback() {
+    if (!_canOpenPlatformSettings) return null;
     if (_locationStatus == LocationStatus.permissionDeniedForever) {
       return () => widget.locationService.openAppSettings();
     }
@@ -695,7 +1088,10 @@ class _MapScreenState extends State<MapScreen> {
                 ? _effectiveSatelliteAttribution
                 : 'Satellite imagery')
             : 'Satellite unavailable')
-        : '© OpenStreetMap contributors';
+        : _effectiveOsmAttribution;
+    final activeTileUrl =
+        isSatelliteSelected ? _effectiveSatelliteUrl : _effectiveOsmUrl;
+    final invalidOsmConfig = !isSatelliteSelected && !_hasValidOsmUrl;
 
     return Stack(
       children: [
@@ -704,10 +1100,11 @@ class _MapScreenState extends State<MapScreen> {
           child: FlutterMap(
             mapController: _mapController,
             options: MapOptions(
+              backgroundColor: AppColors.scaffoldBackground,
               initialCenter: initialCenter,
               initialZoom: _currentZoom,
               minZoom: 3.0,
-              maxZoom: 18.0,
+              maxZoom: 19.0,
               onMapEvent: (event) {
                 if (event is MapEventMoveStart &&
                     event.source != MapEventSource.mapController) {
@@ -730,46 +1127,95 @@ class _MapScreenState extends State<MapScreen> {
                   _scheduleViewportRefresh();
                 }
               },
-              onTap: (_, _) {
-                if (_selectedReport != null) {
-                  setState(() {
-                    _selectedReport = null;
-                  });
-                }
-              },
+              onTap: (_, point) => _handleWardMapTap(point),
               interactionOptions: const InteractionOptions(
                 flags: InteractiveFlag.all,
               ),
             ),
             children: [
-              if (_baseLayer == MapBaseLayer.standard)
+              if (_baseLayer == MapBaseLayer.standard && _hasValidOsmUrl)
                 TileLayer(
-                  urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-                  userAgentPackageName: 'com.example.ecocycle',
+                  urlTemplate: _effectiveOsmUrl,
+                  subdomains: _effectiveOsmUrl.contains('{s}')
+                      ? const ['a', 'b', 'c']
+                      : const [],
+                  userAgentPackageName: _effectiveUserAgent,
                   tileProvider: _tileProvider,
+                  minZoom: 3.0,
+                  maxZoom: 19.0,
+                  minNativeZoom: 0,
+                  maxNativeZoom: SupabaseConfig.osmMaxNativeZoom,
                   keepBuffer: 2,
                   panBuffer: 1,
                   reset: _tileResetController.stream,
+                  tileUpdateTransformer: TileUpdateTransformers.ignoreTapEvents,
+                  tileDisplay: const TileDisplay.fadeIn(),
                   evictErrorTileStrategy:
                       EvictErrorTileStrategy.notVisibleRespectMargin,
+                  tileBuilder: _buildPolicyTileWidget,
                   errorTileCallback: _handleTileError,
                 )
-              else if (_hasConfiguredSatellite)
+              else if (isSatelliteSelected && _hasConfiguredSatellite)
                 TileLayer(
                   urlTemplate: _effectiveSatelliteUrl,
-                  userAgentPackageName: 'com.example.ecocycle',
+                  subdomains: _effectiveSatelliteUrl.contains('{s}')
+                      ? const ['a', 'b', 'c']
+                      : const [],
+                  userAgentPackageName: _effectiveUserAgent,
                   tileProvider: _tileProvider,
+                  minZoom: 3.0,
+                  maxZoom: 19.0,
                   keepBuffer: 2,
                   panBuffer: 1,
                   reset: _tileResetController.stream,
+                  tileUpdateTransformer: TileUpdateTransformers.ignoreTapEvents,
+                  tileDisplay: const TileDisplay.fadeIn(),
                   evictErrorTileStrategy:
                       EvictErrorTileStrategy.notVisibleRespectMargin,
+                  tileBuilder: _buildPolicyTileWidget,
                   errorTileCallback: _handleTileError,
+                ),
+              if (_showWardBoundaries)
+                PolygonLayer(
+                  polygons: [
+                    for (final ward in _wardBoundaries)
+                      if (ward.hasRenderablePolygons)
+                        for (final poly in ward.polygons)
+                          Polygon(
+                            points: poly.outerRing,
+                            holePointsList: poly.holes,
+                            color: _selectedWard?.wardId == ward.wardId
+                                ? AppColors.primaryGreen.withValues(alpha: 0.24)
+                                : AppColors.emeraldGlow.withValues(alpha: 0.11),
+                            borderColor: _selectedWard?.wardId == ward.wardId
+                                ? AppColors.deepForest
+                                : AppColors.primaryGreen,
+                            borderStrokeWidth:
+                                _selectedWard?.wardId == ward.wardId ? 2.6 : 1.6,
+                          ),
+                  ],
                 ),
               if (_showHeatmap && _heatmapCells.isNotEmpty)
                 CircleLayer(
                   circles: [
-                    for (final cell in _heatmapCells)
+                    for (final cell in _heatmapCells) ...[
+                      CircleMarker(
+                        point: cell.latLng,
+                        radius:
+                            (cell.radiusMeters * 1.45).clamp(160.0, 4400.0),
+                        useRadiusInMeter: true,
+                        color: HeatmapVisualScale.colorForCell(
+                          cell,
+                          maxDensity: _heatmapMaxDensity,
+                        ).withValues(
+                          alpha: HeatmapVisualScale.haloOpacityForCell(
+                            cell,
+                            maxDensity: _heatmapMaxDensity,
+                          ),
+                        ),
+                        borderColor: Colors.transparent,
+                        borderStrokeWidth: 0,
+                      ),
                       CircleMarker(
                         point: cell.latLng,
                         radius: cell.radiusMeters.clamp(120.0, 3200.0),
@@ -786,9 +1232,10 @@ class _MapScreenState extends State<MapScreen> {
                         borderColor: HeatmapVisualScale.colorForCell(
                           cell,
                           maxDensity: _heatmapMaxDensity,
-                        ).withValues(alpha: 0.55),
-                        borderStrokeWidth: 1.4,
+                        ).withValues(alpha: 0.42),
+                        borderStrokeWidth: 1.0,
                       ),
+                    ],
                   ],
                 ),
               if (currentLatLng != null)
@@ -809,38 +1256,101 @@ class _MapScreenState extends State<MapScreen> {
                 ),
               MarkerLayer(
                 markers: [
-                  for (final cluster in _clusters)
-                    if (cluster.isCluster)
-                      Marker(
-                        point: cluster.latLng,
-                        width: 48,
-                        height: 48,
-                        alignment: Alignment.center,
-                        child: IncidentClusterMarker(
-                          cluster: cluster,
-                          onTap: () => _onSelectCluster(cluster),
+                  if (_showWardBoundaries && _currentZoom >= 11.5)
+                    for (final ward in _wardBoundaries)
+                      if (ward.displayLabelPosition != null)
+                        Marker(
+                          point: ward.displayLabelPosition!,
+                          width: 136,
+                          height: 28,
+                          alignment: Alignment.center,
+                          child: GestureDetector(
+                            onTap: () => setState(() {
+                              _selectedWard = ward;
+                              _selectedReport = null;
+                              _outsideBoundaryNotice = null;
+                            }),
+                            child: Container(
+                              key: ValueKey('ward_map_label_${ward.wardId}'),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 3,
+                              ),
+                              decoration: BoxDecoration(
+                                color: _selectedWard?.wardId == ward.wardId
+                                    ? AppColors.deepForest
+                                    : Colors.white.withValues(alpha: 0.92),
+                                borderRadius: BorderRadius.circular(AppRadii.pill),
+                                border: Border.all(
+                                  color: AppColors.primaryGreen,
+                                  width: 1,
+                                ),
+                              ),
+                              child: Text(
+                                ward.wardName,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                textAlign: TextAlign.center,
+                                style: TextStyle(
+                                  fontSize: 10.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: _selectedWard?.wardId == ward.wardId
+                                      ? Colors.white
+                                      : AppColors.deepForest,
+                                ),
+                              ),
+                            ),
+                          ),
                         ),
-                      )
-                    else
-                      Marker(
-                        point: cluster.singleIncident.latLng,
-                        width: 52,
-                        height: 52,
-                        alignment: Alignment.topCenter,
-                        child: WasteMapMarker(
-                          report: cluster.singleIncident.toDetailsReport(),
-                          reportCount: cluster.singleIncident.reportCount,
-                          isSelected: _selectedReport?.id ==
-                                  cluster.singleIncident.id ||
-                              _selectedReport?.incidentId ==
-                                  cluster.singleIncident.id ||
-                              (cluster.singleIncident.linkedReport != null &&
-                                  _selectedReport?.id ==
-                                      cluster.singleIncident.linkedReport!.id),
-                          onTap: () =>
-                              _onSelectIncidentMarker(cluster.singleIncident),
-                        ),
+                  if (!widget.citizenHeatmapMode)
+                    for (final cluster in _clusters)
+                      if (cluster.isCluster)
+                        Marker(
+                          point: cluster.latLng,
+                          width: 48,
+                          height: 48,
+                          alignment: Alignment.center,
+                          child: IncidentClusterMarker(
+                            cluster: cluster,
+                            onTap: () => _onSelectCluster(cluster),
+                          ),
+                        )
+                      else
+                        Marker(
+                          point: cluster.singleIncident.latLng,
+                          width: 52,
+                          height: 52,
+                          alignment: Alignment.topCenter,
+                          child: WasteMapMarker(
+                            report: cluster.singleIncident.toDetailsReport(),
+                            reportCount: cluster.singleIncident.reportCount,
+                            isSelected: _selectedReport?.id ==
+                                    cluster.singleIncident.id ||
+                                _selectedReport?.incidentId ==
+                                    cluster.singleIncident.id ||
+                                (cluster.singleIncident.linkedReport != null &&
+                                    _selectedReport?.id ==
+                                        cluster
+                                            .singleIncident.linkedReport!.id),
+                            onTap: () =>
+                                _onSelectIncidentMarker(cluster.singleIncident),
+                          ),
+                        )
+                  else if (widget.focusedReport != null)
+                    Marker(
+                      point: widget.focusedReport!.latLng,
+                      width: 52,
+                      height: 52,
+                      alignment: Alignment.topCenter,
+                      child: WasteMapMarker(
+                        report: widget.focusedReport!,
+                        isSelected: _selectedReport?.id ==
+                            widget.focusedReport!.id,
+                        onTap: () => setState(() {
+                          _selectedReport = widget.focusedReport;
+                        }),
                       ),
+                    ),
                   if (currentLatLng != null)
                     Marker(
                       point: currentLatLng,
@@ -856,7 +1366,7 @@ class _MapScreenState extends State<MapScreen> {
         ),
         SafeArea(
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+            padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
             child: Column(
               children: [
                 Align(
@@ -870,16 +1380,26 @@ class _MapScreenState extends State<MapScreen> {
                           isLoadingLocation: _isFetchingLocation,
                           hasLocation: currentLatLng != null,
                           hasLocationError: _locationError != null,
-                          reportCount: _incidents.length,
+                          reportCount: widget.citizenHeatmapMode
+                              ? _heatmapTotalActiveIncidents
+                              : _incidents.length,
+                          subtitleOverride: widget.citizenHeatmapMode
+                              ? '$_heatmapTotalActiveIncidents active hotspots • ${isSatelliteSelected ? 'Satellite' : 'OpenStreetMap'}'
+                              : null,
                           baseLayerLabel: isSatelliteSelected
                               ? 'Satellite'
                               : 'OpenStreetMap',
                           onRefreshTap: () {
                             _userHasInteracted = false;
                             _fetchCurrentLocation();
-                            _loadViewportIncidents();
+                            if (!widget.citizenHeatmapMode) {
+                              _loadViewportIncidents();
+                            }
                             if (_showHeatmap) {
                               _loadHeatmapCells();
+                            }
+                            if (_showWardBoundaries) {
+                              _loadWardBoundaries();
                             }
                           },
                         ),
@@ -889,10 +1409,16 @@ class _MapScreenState extends State<MapScreen> {
                           statusFilter: _statusFilter,
                           enableClustering: _enableClustering,
                           showHeatmap: _showHeatmap,
+                          showWardBoundaries: _showWardBoundaries,
                           onSelectBaseLayer: _selectBaseLayer,
-                          onToggleClustering: _toggleClustering,
+                          onToggleClustering: widget.citizenHeatmapMode
+                              ? null
+                              : _toggleClustering,
                           onToggleHeatmap: _toggleHeatmap,
-                          onOpenStatusFilter: _openStatusFilterSheet,
+                          onToggleWardBoundaries: _toggleWardBoundaries,
+                          onOpenStatusFilter: widget.citizenHeatmapMode
+                              ? null
+                              : _openStatusFilterSheet,
                           onOpenLegend: _openLegendSheet,
                         ),
                         const SizedBox(height: 8),
@@ -907,14 +1433,27 @@ class _MapScreenState extends State<MapScreen> {
                                 _selectBaseLayer(MapBaseLayer.standard),
                           ),
                         ],
-                        if (_hasTileLoadError && !showSatelliteUnavailable) ...[
+                        if (invalidOsmConfig) ...[
                           const SizedBox(height: 8),
-                          _TileErrorBanner(onRetry: _retryTiles),
+                          const _TileErrorBanner(
+                            message:
+                                'Invalid OpenStreetMap tile URL template configuration.',
+                          ),
+                        ] else if (_hasTileLoadError &&
+                            !showSatelliteUnavailable) ...[
+                          const SizedBox(height: 8),
+                          _TileErrorBanner(
+                            message: _tileErrorMessage ??
+                                'Map tiles failed to load. Check your network connection.',
+                            failedCount: _failedTileCount,
+                            onRetry: _retryTiles,
+                          ),
                         ],
-                        if (_isLoadingIncidents ||
-                            _incidentsError != null ||
-                            (!_isLoadingIncidents && _incidents.isEmpty) ||
-                            _hasMoreIncidents) ...[
+                        if (!widget.citizenHeatmapMode &&
+                            (_isLoadingIncidents ||
+                                _incidentsError != null ||
+                                (!_isLoadingIncidents && _incidents.isEmpty) ||
+                                _hasMoreIncidents)) ...[
                           const SizedBox(height: 8),
                           _ReportsStatusStrip(
                             isLoading: _isLoadingIncidents,
@@ -957,19 +1496,51 @@ class _MapScreenState extends State<MapScreen> {
                             onRetry: () => _loadHeatmapCells(),
                           ),
                         ],
+                        if (_showWardBoundaries &&
+                            (_isLoadingWards ||
+                                _wardsError != null ||
+                                _outsideBoundaryNotice != null ||
+                                (!_isLoadingWards &&
+                                    _wardsError == null &&
+                                    _wardBoundaries.every(
+                                      (w) => !w.hasRenderablePolygons,
+                                    )))) ...[
+                          const SizedBox(height: 6),
+                          _WardLayerStatusStrip(
+                            isLoading: _isLoadingWards,
+                            errorMessage: _wardsError,
+                            outsideNotice: _outsideBoundaryNotice,
+                            missingPolygonCount: _wardBoundaries
+                                .where((w) => !w.hasRenderablePolygons)
+                                .length,
+                            hasAnyPolygons: _wardBoundaries
+                                .any((w) => w.hasRenderablePolygons),
+                            onRetry: _loadWardBoundaries,
+                          ),
+                        ],
                       ],
                     ),
                   ),
                 ),
                 const Spacer(),
-                Align(
-                  alignment: Alignment.centerRight,
-                  child: _MapControlsColumn(
-                    isLoading: _isFetchingLocation,
-                    onZoomIn: () => _zoomBy(1.0),
-                    onZoomOut: () => _zoomBy(-1.0),
-                    onRecenter: _recenterOnUser,
-                  ),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    _MapAttributionChip(
+                      label: attributionText,
+                      onTap: () => _openAttributionDialog(
+                        attributionText,
+                        activeTileUrl.isEmpty ? 'Unavailable' : activeTileUrl,
+                      ),
+                    ),
+                    const Spacer(),
+                    _MapControlsColumn(
+                      isLoading: _isFetchingLocation,
+                      onZoomIn: () => _zoomBy(1.0),
+                      onZoomOut: () => _zoomBy(-1.0),
+                      onRecenter: _recenterOnUser,
+                    ),
+                  ],
                 ),
                 const SizedBox(height: 12),
                 Align(
@@ -993,15 +1564,24 @@ class _MapScreenState extends State<MapScreen> {
                               ),
                             ),
                           )
-                        : _LocationDetailsCard(
-                            coordinates: _coordinates,
-                            isLoading: _isFetchingLocation,
-                            errorMessage: _locationError,
-                            attributionText: attributionText,
-                            onRetry: _fetchCurrentLocation,
-                            onOpenSettings: _openSettingsCallback(),
-                            settingsLabel: _settingsButtonLabel(),
-                          ),
+                        : _selectedWard != null
+                            ? _SelectedWardSummaryCard(
+                                ward: _selectedWard!,
+                                onClose: () =>
+                                    setState(() => _selectedWard = null),
+                              )
+                            : _LocationDetailsCard(
+                                coordinates: _coordinates,
+                                isLoading: _isFetchingLocation,
+                                isLiveTrackingActive: _isLiveTrackingActive,
+                                errorMessage: _locationError,
+                                emptyHintText: widget.citizenHeatmapMode
+                                    ? 'Pan or zoom to inspect local garbage density'
+                                    : null,
+                                onRetry: _fetchCurrentLocation,
+                                onOpenSettings: _openSettingsCallback(),
+                                settingsLabel: _settingsButtonLabel(),
+                              ),
                   ),
                 ),
               ],
@@ -1014,13 +1594,20 @@ class _MapScreenState extends State<MapScreen> {
 }
 
 class _TileErrorBanner extends StatelessWidget {
-  const _TileErrorBanner({required this.onRetry});
+  const _TileErrorBanner({
+    this.message = 'Map tiles failed to load. Check your network connection.',
+    this.failedCount = 0,
+    this.onRetry,
+  });
 
-  final VoidCallback onRetry;
+  final String message;
+  final int failedCount;
+  final VoidCallback? onRetry;
 
   @override
   Widget build(BuildContext context) {
     return Container(
+      key: const ValueKey('map_tile_error_banner'),
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
       decoration: BoxDecoration(
         color: AppColors.alertCoralBg,
@@ -1034,30 +1621,92 @@ class _TileErrorBanner extends StatelessWidget {
             color: AppColors.alertCoral,
           ),
           const SizedBox(width: 8),
-          const Expanded(
+          Expanded(
             child: Text(
-              'Map tiles failed to load. Check your network connection.',
-              style: TextStyle(
+              message,
+              style: const TextStyle(
                 fontSize: 12,
                 fontWeight: FontWeight.w600,
                 color: AppColors.alertCoral,
               ),
             ),
           ),
-          TextButton(
-            onPressed: onRetry,
-            style: TextButton.styleFrom(
-              foregroundColor: AppColors.alertCoral,
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-              minimumSize: Size.zero,
-              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          if (onRetry != null)
+            TextButton(
+              onPressed: onRetry,
+              style: TextButton.styleFrom(
+                foregroundColor: AppColors.alertCoral,
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                minimumSize: Size.zero,
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              ),
+              child: const Text(
+                'Retry',
+                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+              ),
             ),
-            child: const Text(
-              'Retry',
-              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
-            ),
-          ),
         ],
+      ),
+    );
+  }
+}
+
+class _MapAttributionChip extends StatelessWidget {
+  const _MapAttributionChip({
+    required this.label,
+    required this.onTap,
+  });
+
+  final String label;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: Colors.white.withValues(alpha: 0.92),
+      borderRadius: BorderRadius.circular(AppRadii.pill),
+      child: InkWell(
+        key: const ValueKey('map_attribution_chip'),
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(AppRadii.pill),
+        child: Container(
+          constraints: const BoxConstraints(maxWidth: 230),
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(AppRadii.pill),
+            border: Border.all(color: AppColors.subtleDivider),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: 0.05),
+                blurRadius: 6,
+                offset: const Offset(0, 2),
+              ),
+            ],
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(
+                Icons.info_outline_rounded,
+                size: 13,
+                color: AppColors.deepForest,
+              ),
+              const SizedBox(width: 5),
+              Flexible(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w600,
+                    color: AppColors.textSecondary,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -1363,6 +2012,188 @@ class _ReportsStatusStrip extends StatelessWidget {
   }
 }
 
+class _WardLayerStatusStrip extends StatelessWidget {
+  const _WardLayerStatusStrip({
+    required this.isLoading,
+    required this.hasAnyPolygons,
+    required this.missingPolygonCount,
+    required this.onRetry,
+    this.errorMessage,
+    this.outsideNotice,
+  });
+
+  final bool isLoading;
+  final String? errorMessage;
+  final String? outsideNotice;
+  final int missingPolygonCount;
+  final bool hasAnyPolygons;
+  final VoidCallback onRetry;
+
+  @override
+  Widget build(BuildContext context) {
+    final String text;
+    if (isLoading) {
+      text = 'Loading registered ward boundaries...';
+    } else if (errorMessage != null) {
+      text = errorMessage!;
+    } else if (outsideNotice != null) {
+      text = outsideNotice!;
+    } else if (!hasAnyPolygons) {
+      text = missingPolygonCount > 0
+          ? '$missingPolygonCount registered wards lack polygons (municipality dataset pending).'
+          : 'No municipal ward boundaries configured for this area.';
+    } else {
+      return const SizedBox.shrink();
+    }
+
+    return Container(
+      key: const ValueKey('ward_layer_status_strip'),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+      decoration: BoxDecoration(
+        color: Colors.white.withValues(alpha: 0.96),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: AppColors.softMintBorder),
+      ),
+      child: Row(
+        children: [
+          Icon(
+            errorMessage != null
+                ? Icons.error_outline_rounded
+                : Icons.pentagon_outlined,
+            size: 15,
+            color: errorMessage != null
+                ? AppColors.alertCoral
+                : AppColors.deepForest,
+          ),
+          const SizedBox(width: 7),
+          Expanded(
+            child: Text(
+              text,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w600,
+                color: AppColors.textSecondary,
+              ),
+            ),
+          ),
+          if (errorMessage != null)
+            TextButton(
+              onPressed: onRetry,
+              style: TextButton.styleFrom(
+                visualDensity: VisualDensity.compact,
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+              ),
+              child: const Text('Retry'),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _SelectedWardSummaryCard extends StatelessWidget {
+  const _SelectedWardSummaryCard({
+    required this.ward,
+    required this.onClose,
+  });
+
+  final WardBoundaryRecord ward;
+  final VoidCallback onClose;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      key: ValueKey('selected_ward_card_${ward.wardId}'),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: AppColors.softMintBorder),
+        boxShadow: AppShadows.layeredCard,
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      ward.wardName,
+                      style: const TextStyle(
+                        fontSize: 15.5,
+                        fontWeight: FontWeight.w800,
+                        color: AppColors.deepForest,
+                      ),
+                    ),
+                    if (ward.hierarchySubtitle != null)
+                      Text(
+                        ward.hierarchySubtitle!,
+                        style: const TextStyle(
+                          fontSize: 12,
+                          color: AppColors.textSecondary,
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              IconButton(
+                onPressed: onClose,
+                icon: const Icon(Icons.close_rounded, size: 20),
+                visualDensity: VisualDensity.compact,
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 10,
+            runSpacing: 4,
+            children: [
+              Text(
+                'Level: ${ward.level.label}',
+                style: const TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: AppColors.textPrimary,
+                ),
+              ),
+              Text(
+                'Canonical Incidents: ${ward.totalIncidents}',
+                style: const TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: AppColors.textPrimary,
+                ),
+              ),
+              Text(
+                'Active: ${ward.activeIncidents}',
+                style: const TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                  color: AppColors.warningAmber,
+                ),
+              ),
+              Text(
+                'Verified Resolved: ${ward.verifiedResolvedIncidents}',
+                style: const TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                  color: AppColors.primaryGreen,
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class _CurrentLocationMarker extends StatelessWidget {
   const _CurrentLocationMarker();
 
@@ -1417,6 +2248,7 @@ class _MapHeaderCard extends StatelessWidget {
     required this.reportCount,
     required this.baseLayerLabel,
     required this.onRefreshTap,
+    this.subtitleOverride,
   });
 
   final bool isLoadingLocation;
@@ -1425,6 +2257,7 @@ class _MapHeaderCard extends StatelessWidget {
   final int reportCount;
   final String baseLayerLabel;
   final VoidCallback onRefreshTap;
+  final String? subtitleOverride;
 
   @override
   Widget build(BuildContext context) {
@@ -1476,7 +2309,7 @@ class _MapHeaderCard extends StatelessWidget {
                   ),
                 ),
                 Text(
-                  '$reportCount reports • $baseLayerLabel',
+                  subtitleOverride ?? '$reportCount reports • $baseLayerLabel',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
@@ -1585,12 +2418,16 @@ class _MapControlsColumn extends StatelessWidget {
             borderRadius: BorderRadius.circular(16),
             boxShadow: AppColors.primaryButtonShadow,
           ),
-          child: _MapControlButton(
-            icon: Icons.my_location_rounded,
-            tooltip: 'Center on current location',
-            iconColor: Colors.white,
-            isLoading: isLoading,
-            onTap: isLoading ? null : onRecenter,
+          child: Semantics(
+            label: 'My Location',
+            button: true,
+            child: _MapControlButton(
+              icon: Icons.my_location_rounded,
+              tooltip: 'Center on current location',
+              iconColor: Colors.white,
+              isLoading: isLoading,
+              onTap: isLoading ? null : onRecenter,
+            ),
           ),
         ),
       ],
@@ -1648,20 +2485,22 @@ class _LocationDetailsCard extends StatelessWidget {
   const _LocationDetailsCard({
     required this.coordinates,
     required this.isLoading,
+    required this.isLiveTrackingActive,
     required this.errorMessage,
-    required this.attributionText,
     required this.onRetry,
     required this.onOpenSettings,
     required this.settingsLabel,
+    this.emptyHintText,
   });
 
   final GpsCoordinates? coordinates;
   final bool isLoading;
+  final bool isLiveTrackingActive;
   final String? errorMessage;
-  final String attributionText;
   final VoidCallback onRetry;
   final VoidCallback? onOpenSettings;
   final String settingsLabel;
+  final String? emptyHintText;
 
   @override
   Widget build(BuildContext context) {
@@ -1761,6 +2600,7 @@ class _LocationDetailsCard extends StatelessWidget {
                   isLoading
                       ? 'Fetching your current GPS position...'
                       : (coordinates?.areaLabel ??
+                          emptyHintText ??
                           'Tap any waste marker to inspect report details'),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
@@ -1770,6 +2610,29 @@ class _LocationDetailsCard extends StatelessWidget {
                   ),
                 ),
               ),
+              if (isLiveTrackingActive) ...[
+                const SizedBox(width: 6),
+                Container(
+                  key: const ValueKey('map_live_tracking_badge'),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 7,
+                    vertical: 2,
+                  ),
+                  decoration: BoxDecoration(
+                    color: AppColors.primaryGreen,
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: const Text(
+                    'LIVE',
+                    style: TextStyle(
+                      fontSize: 9.5,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: 0.5,
+                      color: Colors.white,
+                    ),
+                  ),
+                ),
+              ],
               if (accuracyMeters != null) ...[
                 const SizedBox(width: 6),
                 Container(
@@ -1791,21 +2654,6 @@ class _LocationDetailsCard extends StatelessWidget {
                   ),
                 ),
               ],
-              const SizedBox(width: 8),
-              Flexible(
-                flex: 2,
-                child: Text(
-                  attributionText,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  textAlign: TextAlign.right,
-                  style: const TextStyle(
-                    fontSize: 10.5,
-                    fontWeight: FontWeight.w500,
-                    color: AppColors.textMuted,
-                  ),
-                ),
-              ),
             ],
           ),
         ],

@@ -5,6 +5,17 @@ import '../models/map_viewport_models.dart';
 import '../models/report_waste_models.dart';
 import 'waste_report_service.dart';
 
+/// Exception raised when live backend heatmap data is unavailable (e.g.
+/// Supabase is not configured or the user is not signed in).
+class MapHeatmapUnavailableException implements Exception {
+  const MapHeatmapUnavailableException(this.message);
+
+  final String message;
+
+  @override
+  String toString() => message;
+}
+
 /// Viewport- and zoom-aware heatmap aggregation service for [MapScreen].
 abstract interface class MapHeatmapService {
   Future<WasteHeatmapResult> fetchHeatmapCells({
@@ -13,6 +24,27 @@ abstract interface class MapHeatmapService {
     WasteCategory? category,
     int limit = 150,
   });
+}
+
+/// Explicit unconfigured implementation that refuses to fabricate heatmap
+/// coordinates or counts when Supabase is not configured.
+class UnconfiguredMapHeatmapService implements MapHeatmapService {
+  const UnconfiguredMapHeatmapService({
+    this.reason =
+        'Live heatmap unavailable: configure SUPABASE_URL and SUPABASE_ANON_KEY and sign in.',
+  });
+
+  final String reason;
+
+  @override
+  Future<WasteHeatmapResult> fetchHeatmapCells({
+    required MapBoundingBox bounds,
+    required double zoom,
+    WasteCategory? category,
+    int limit = 150,
+  }) async {
+    throw MapHeatmapUnavailableException(reason);
+  }
 }
 
 /// Local [WasteReportService]-backed implementation aggregating canonical active

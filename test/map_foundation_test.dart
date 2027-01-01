@@ -5,6 +5,7 @@ import 'package:ecocycle/models/report_waste_models.dart';
 import 'package:ecocycle/models/waste_report.dart';
 import 'package:ecocycle/models/waste_report_query.dart';
 import 'package:ecocycle/screens/map_screen.dart';
+import 'package:ecocycle/services/browser_geolocation_mapper.dart';
 import 'package:ecocycle/services/location_service.dart';
 import 'package:ecocycle/services/waste_report_service.dart';
 import 'package:ecocycle/theme/app_theme.dart';
@@ -64,6 +65,49 @@ class _FailingTileProvider extends TileProvider {
   ImageProvider getImage(TileCoordinates coordinates, TileLayer options) {
     return const _FailingImageProvider();
   }
+}
+
+class _FakeLiveLocationService implements LiveLocationService {
+  _FakeLiveLocationService({
+    required this.onFetch,
+    this.canOpenPlatformSettings = false,
+  }) {
+    _streamController = StreamController<LocationFetchResult>.broadcast(
+      onListen: () {
+        listenCount++;
+        streamCanceled = false;
+      },
+      onCancel: () {
+        streamCanceled = true;
+      },
+    );
+  }
+
+  final Future<LocationFetchResult> Function() onFetch;
+  @override
+  final bool canOpenPlatformSettings;
+
+  late final StreamController<LocationFetchResult> _streamController;
+  bool streamCanceled = false;
+  int listenCount = 0;
+
+  @override
+  Future<LocationFetchResult> fetchCurrentLocation() => onFetch();
+
+  @override
+  Stream<LocationFetchResult> watchLocation() => _streamController.stream;
+
+  void emitUpdate(LocationFetchResult result) {
+    _streamController.add(result);
+  }
+
+  Future<void> close() => _streamController.close();
+
+  @override
+  Future<bool> openAppSettings() async => canOpenPlatformSettings;
+
+  @override
+  Future<bool> openLocationSettings() async => canOpenPlatformSettings;
 }
 
 class _FakeLocationService implements LocationService {
@@ -484,6 +528,294 @@ void main() {
         find.text('Could not load waste reports. Tap retry.'),
         findsOneWidget,
       );
+    });
+
+    testWidgets(
+        'Task 9A: OSM TileLayer uses policy defaults, keeps attribution visible when popup opens, and supports zoom + retry',
+        (WidgetTester tester) async {
+      await tester.binding.setSurfaceSize(const Size(390, 844));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      final locationService = _FakeLocationService(
+        () async => const LocationFetchResult.success(
+          GpsCoordinates(latitude: 12.9716, longitude: 77.5946),
+        ),
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.light(),
+          home: Scaffold(
+            body: MapScreen(
+              locationService: locationService,
+              tileProvider: _TestTileProvider(),
+              initialZoom: 14.0,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Verify OSM TileLayer configuration & policy settings.
+      final tileLayer = tester.widget<TileLayer>(find.byType(TileLayer));
+      expect(
+        tileLayer.urlTemplate,
+        'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+      );
+      expect(tileLayer.subdomains, isEmpty);
+      expect(tileLayer.maxNativeZoom, 19);
+      expect(SupabaseConfig.resolvedOsmUserAgent, 'com.ecocycle.waste_management');
+      expect(
+        tileLayer.evictErrorTileStrategy,
+        EvictErrorTileStrategy.notVisibleRespectMargin,
+      );
+
+      // Verify interactive zoom in / zoom out buttons update map camera zoom.
+      final mapWidget = tester.widget<FlutterMap>(find.byType(FlutterMap));
+      final controller = mapWidget.mapController!;
+      expect(controller.camera.zoom, 15.5);
+
+      await tester.tap(find.byTooltip('Zoom in'));
+      await tester.pumpAndSettle();
+      expect(controller.camera.zoom, 16.5);
+
+      await tester.tap(find.byTooltip('Zoom out'));
+      await tester.pumpAndSettle();
+      expect(controller.camera.zoom, 15.5);
+
+      // Attribution stays visible even after tapping a marker hides _LocationDetailsCard.
+      await tester.tap(find.byType(WasteMapMarker).first);
+      await tester.pumpAndSettle();
+      expect(find.byType(WasteReportDetailsCard), findsOneWidget);
+      expect(find.text('© OpenStreetMap contributors'), findsOneWidget);
+
+      // Tapping attribution opens OSM copyright & tile policy dialog.
+      await tester.tap(find.byKey(const ValueKey('map_attribution_chip')));
+      await tester.pumpAndSettle();
+      expect(find.text('Map Data & Attribution'), findsOneWidget);
+      expect(find.textContaining('ODbL'), findsOneWidget);
+      await tester.tap(find.text('Close'));
+      await tester.pumpAndSettle();
+    });
+
+    testWidgets('Task 9A: Rejects malformed OSM tile URL template safely',
+        (WidgetTester tester) async {
+      await tester.binding.setSurfaceSize(const Size(390, 844));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      final locationService = _FakeLocationService(
+        () async => const LocationFetchResult.success(
+          GpsCoordinates(latitude: 12.9716, longitude: 77.5946),
+        ),
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.light(),
+          home: Scaffold(
+            body: MapScreen(
+              locationService: locationService,
+              tileProvider: _TestTileProvider(),
+              osmTileUrlTemplate: 'ftp://invalid-tiles.example.org/tiles.png',
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byType(TileLayer), findsNothing);
+      expect(
+        find.text('Invalid OpenStreetMap tile URL template configuration.'),
+        findsOneWidget,
+      );
+    });
+  });
+
+  group('Task 9B: Browser Geolocation & Live Location Stream', () {
+    test(
+        'BrowserGeolocationMapper maps W3C error codes, insecure origins, and coordinates without fake fallbacks',
+        () {
+      final insecure = BrowserGeolocationMapper.insecureContextFailure();
+      expect(insecure.isSuccess, isFalse);
+      expect(insecure.status, LocationStatus.serviceDisabled);
+      expect(insecure.message, contains('HTTPS'));
+
+      final dismissed = BrowserGeolocationMapper.mapPositionError(
+        errorCode: BrowserGeolocationMapper.codePermissionDenied,
+        permissionState: 'prompt',
+      );
+      expect(dismissed.status, LocationStatus.permissionDenied);
+      expect(dismissed.coordinates, isNull);
+
+      final blocked = BrowserGeolocationMapper.mapPositionError(
+        errorCode: BrowserGeolocationMapper.codePermissionDenied,
+        permissionState: 'denied',
+      );
+      expect(blocked.status, LocationStatus.permissionDeniedForever);
+      expect(blocked.message, contains('Chrome'));
+
+      final unavailable = BrowserGeolocationMapper.mapPositionError(
+        errorCode: BrowserGeolocationMapper.codePositionUnavailable,
+      );
+      expect(unavailable.status, LocationStatus.serviceDisabled);
+
+      final timedOut = BrowserGeolocationMapper.mapPositionError(
+        errorCode: BrowserGeolocationMapper.codeTimeout,
+      );
+      expect(timedOut.status, LocationStatus.error);
+      expect(timedOut.message, contains('timed out'));
+
+      final invalid = BrowserGeolocationMapper.mapCoordinates(
+        latitude: double.nan,
+        longitude: 77.59,
+        isLiveStream: false,
+      );
+      expect(invalid.isSuccess, isFalse);
+
+      final oneShot = BrowserGeolocationMapper.mapCoordinates(
+        latitude: 12.9716,
+        longitude: 77.5946,
+        accuracyMeters: 18.4,
+        isLiveStream: false,
+      );
+      expect(oneShot.isSuccess, isTrue);
+      expect(oneShot.coordinates?.accuracyMeters, 18);
+      expect(oneShot.coordinates?.areaLabel, 'Browser GPS • Accuracy ~18m');
+
+      final live = BrowserGeolocationMapper.mapCoordinates(
+        latitude: 12.9720,
+        longitude: 77.5950,
+        accuracyMeters: 9.2,
+        isLiveStream: true,
+      );
+      expect(live.coordinates?.areaLabel, 'Live Location • Accuracy ~9m');
+    });
+
+    testWidgets(
+        'MapScreen streams live browser position updates, shows LIVE only when streaming, hides native settings on web, and cancels stream on dispose',
+        (WidgetTester tester) async {
+      await tester.binding.setSurfaceSize(const Size(390, 844));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      final liveService = _FakeLiveLocationService(
+        canOpenPlatformSettings: false,
+        onFetch: () async => const LocationFetchResult.success(
+          GpsCoordinates(
+            latitude: 12.9716,
+            longitude: 77.5946,
+            accuracyMeters: 22,
+            areaLabel: 'Browser GPS • Accuracy ~22m',
+          ),
+        ),
+      );
+      addTearDown(() {
+        liveService.close();
+      });
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.light(),
+          home: Scaffold(
+            body: MapScreen(
+              locationService: liveService,
+              tileProvider: _TestTileProvider(),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // One-time fix succeeded: coordinates & accuracy shown, NOT yet claiming LIVE stream.
+      expect(find.text('12.971600'), findsOneWidget);
+      expect(find.text('77.594600'), findsOneWidget);
+      expect(find.text('±22m'), findsOneWidget);
+      expect(find.byKey(const ValueKey('map_live_tracking_badge')), findsNothing);
+      expect(liveService.listenCount, 1);
+
+      // Browser stream emits new coordinates -> marker/coords update & LIVE pill turns on.
+      liveService.emitUpdate(
+        const LocationFetchResult.success(
+          GpsCoordinates(
+            latitude: 12.9728,
+            longitude: 77.5960,
+            accuracyMeters: 9,
+            areaLabel: 'Live Location • Accuracy ~9m',
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('12.972800'), findsOneWidget);
+      expect(find.text('77.596000'), findsOneWidget);
+      expect(find.text('±9m'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('map_live_tracking_badge')),
+        findsOneWidget,
+      );
+
+      // Stream emits browser permission revocation -> clears coordinates and shows Retry (not App Settings).
+      liveService.emitUpdate(
+        BrowserGeolocationMapper.blockedInBrowserFailure(),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('--.------'), findsNWidgets(2));
+      expect(find.text('You'), findsNothing);
+      expect(find.text('Retry'), findsOneWidget);
+      expect(find.text('App Settings'), findsNothing);
+      expect(liveService.streamCanceled, isTrue);
+    });
+
+    testWidgets(
+        'MapScreen pauses active location stream when tab becomes inactive and disposes subscription cleanly',
+        (WidgetTester tester) async {
+      await tester.binding.setSurfaceSize(const Size(390, 844));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      final liveService = _FakeLiveLocationService(
+        onFetch: () async => const LocationFetchResult.success(
+          GpsCoordinates(latitude: 12.9716, longitude: 77.5946),
+        ),
+      );
+      addTearDown(() {
+        liveService.close();
+      });
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.light(),
+          home: Scaffold(
+            body: MapScreen(
+              isActive: true,
+              locationService: liveService,
+              tileProvider: _TestTileProvider(),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(liveService.streamCanceled, isFalse);
+
+      // Switching away from Map tab pauses browser location watch.
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.light(),
+          home: Scaffold(
+            body: MapScreen(
+              isActive: false,
+              locationService: liveService,
+              tileProvider: _TestTileProvider(),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(liveService.streamCanceled, isTrue);
+
+      // Unmounting widget leaves subscription cleanly disposed.
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
+      expect(liveService.streamCanceled, isTrue);
     });
   });
 }
