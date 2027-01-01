@@ -47,8 +47,8 @@ class HomeQuickActions extends StatelessWidget {
       ),
       _QuickActionData(
         keyName: 'quick_action_segregation',
-        title: 'Segregation Guide',
-        subtitle: 'Sorting rules',
+        title: 'Waste Sorting Guide',
+        subtitle: 'Recycling rules',
         icon: Icons.recycling_rounded,
         accentColor: AppColors.primaryGreen,
         onTap: onOpenSegregationGuide,

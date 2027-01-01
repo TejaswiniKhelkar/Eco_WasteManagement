@@ -206,7 +206,8 @@ void main() {
     expect(find.byType(FloatingEcoIllustration), findsOneWidget);
 
     await tester.pump(const Duration(milliseconds: 600));
-    await tester.pumpAndSettle();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
 
     expect(find.text('Together for a Cleaner India.'), findsNothing);
     expect(find.text('Cleanliness Progress'), findsOneWidget);
@@ -216,9 +217,11 @@ void main() {
 
     // Navigating across tabs never shows WelcomeScreen again.
     await tester.tap(find.text('Reports'));
-    await tester.pumpAndSettle();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
     await tester.tap(find.text('Home'));
-    await tester.pumpAndSettle();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
     expect(find.text('Together for a Cleaner India.'), findsNothing);
     expect(find.text('Cleanliness Progress'), findsOneWidget);
   });
@@ -244,7 +247,8 @@ void main() {
         ),
       ),
     );
-    await tester.pumpAndSettle();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
 
     await tester.tap(find.byKey(const ValueKey<String>('quick_action_heatmap')));
     await tester.pump();
@@ -262,7 +266,8 @@ void main() {
     await tester.tap(
       find.byKey(const ValueKey<String>('quick_action_nearby_services')),
     );
-    await tester.pumpAndSettle();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
 
     // Unconfigured Supabase shows honest Unavailable/Not Connected state, never dummy services.
     expect(find.text('Nearby Collection Services'), findsWidgets);

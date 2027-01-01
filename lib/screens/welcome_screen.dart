@@ -171,12 +171,16 @@ class _WelcomeScreenState extends State<WelcomeScreen>
                                     color: AppColors.primaryGreen,
                                   ),
                                   SizedBox(width: 6),
-                                  Text(
-                                    'Smart Waste Care & Monitoring',
-                                    style: TextStyle(
-                                      fontSize: 12.5,
-                                      fontWeight: FontWeight.w700,
-                                      color: AppColors.deepForest,
+                                  Flexible(
+                                    child: Text(
+                                      'Smart Waste Care & Monitoring',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontSize: 12.5,
+                                        fontWeight: FontWeight.w700,
+                                        color: AppColors.deepForest,
+                                      ),
                                     ),
                                   ),
                                 ],

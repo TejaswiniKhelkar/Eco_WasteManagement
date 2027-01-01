@@ -180,7 +180,7 @@ class _AuthScreenState extends State<AuthScreen> {
           mode: _mode,
           onChanged: _switchMode,
         ),
-        const SizedBox(height: 16),
+        const SizedBox(height: 12),
         if (banner != null) ...[
           _AuthFeedbackBanner(
             message: banner,
@@ -204,25 +204,20 @@ class _AuthScreenState extends State<AuthScreen> {
         ],
         EcoLayeredCard(
           borderRadius: AppRadii.xl,
-          padding: const EdgeInsets.all(20),
-          child: AnimatedSize(
-            duration: disableAnimations ? Duration.zero : AppMotion.medium,
-            curve: AppMotion.standardCurve,
-            alignment: Alignment.topCenter,
-            child: AnimatedSwitcher(
-              duration: disableAnimations ? Duration.zero : AppMotion.fast,
-              child: _mode == AuthScreenMode.login
-                  ? KeyedSubtree(
-                      key: const ValueKey<AuthScreenMode>(AuthScreenMode.login),
-                      child: _buildLoginForm(),
-                    )
-                  : KeyedSubtree(
-                      key: const ValueKey<AuthScreenMode>(
-                        AuthScreenMode.register,
-                      ),
-                      child: _buildRegistrationForm(),
+          padding: const EdgeInsets.all(16),
+          child: AnimatedSwitcher(
+            duration: disableAnimations ? Duration.zero : AppMotion.fast,
+            child: _mode == AuthScreenMode.login
+                ? KeyedSubtree(
+                    key: const ValueKey<AuthScreenMode>(AuthScreenMode.login),
+                    child: _buildLoginForm(),
+                  )
+                : KeyedSubtree(
+                    key: const ValueKey<AuthScreenMode>(
+                      AuthScreenMode.register,
                     ),
-            ),
+                    child: _buildRegistrationForm(),
+                  ),
           ),
         ),
       ],
@@ -231,47 +226,45 @@ class _AuthScreenState extends State<AuthScreen> {
     final brandHeader = Column(
       crossAxisAlignment: CrossAxisAlignment.center,
       children: [
-        const Center(child: EcoCycleLogo(markSize: 48)),
-        const SizedBox(height: 12),
-        EcoGlassSurface(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-          tintColor: AppColors.mintSurface,
-          borderColor: AppColors.softMintBorder,
-          child: const Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(
-                Icons.eco_rounded,
-                size: 14,
-                color: AppColors.primaryGreen,
-              ),
-              SizedBox(width: 6),
-              Text(
-                'Together for a Cleaner India.',
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w700,
-                  color: AppColors.deepForest,
+        const Center(child: EcoCycleLogo(markSize: 40, showTagline: false)),
+        const SizedBox(height: 8),
+        Center(
+          child: EcoGlassSurface(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+            tintColor: AppColors.mintSurface,
+            borderColor: AppColors.softMintBorder,
+            child: const Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  Icons.eco_rounded,
+                  size: 13,
+                  color: AppColors.primaryGreen,
                 ),
-              ),
-            ],
+                SizedBox(width: 5),
+                Flexible(
+                  child: Text(
+                    'Together for a Cleaner India.',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                      color: AppColors.deepForest,
+                    ),
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
-        const SizedBox(height: 14),
+        const SizedBox(height: 8),
         Text(
           _mode == AuthScreenMode.login
               ? 'Welcome back'
               : 'Create your account',
           textAlign: TextAlign.center,
-          style: textTheme.headlineMedium,
-        ),
-        const SizedBox(height: 6),
-        Text(
-          _mode == AuthScreenMode.login
-              ? 'Sign in to report waste, track cleanup progress, and explore live density maps.'
-              : 'Join EcoCycle to report neighborhood waste and monitor resolutions.',
-          textAlign: TextAlign.center,
-          style: textTheme.bodyMedium,
+          style: textTheme.titleLarge,
         ),
       ],
     );
@@ -290,7 +283,7 @@ class _AuthScreenState extends State<AuthScreen> {
                 child: SingleChildScrollView(
                   padding: const EdgeInsets.symmetric(
                     horizontal: 20,
-                    vertical: 24,
+                    vertical: 10,
                   ),
                   child: ConstrainedBox(
                     constraints: BoxConstraints(
@@ -327,7 +320,7 @@ class _AuthScreenState extends State<AuthScreen> {
                             crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
                               brandHeader,
-                              const SizedBox(height: 20),
+                              const SizedBox(height: 12),
                               formColumn,
                             ],
                           ),
@@ -443,7 +436,7 @@ class _AuthScreenState extends State<AuthScreen> {
               ],
             ),
           ),
-          const SizedBox(height: 14),
+          const SizedBox(height: 10),
           TextFormField(
             key: const ValueKey<String>('register_name_field'),
             controller: _regNameController,
@@ -458,7 +451,7 @@ class _AuthScreenState extends State<AuthScreen> {
               icon: Icons.person_outline_rounded,
             ),
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 9),
           TextFormField(
             key: const ValueKey<String>('register_email_field'),
             controller: _regEmailController,
@@ -473,7 +466,7 @@ class _AuthScreenState extends State<AuthScreen> {
               icon: Icons.email_outlined,
             ),
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 9),
           TextFormField(
             key: const ValueKey<String>('register_phone_field'),
             controller: _regPhoneController,
@@ -488,7 +481,7 @@ class _AuthScreenState extends State<AuthScreen> {
               icon: Icons.phone_outlined,
             ),
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 9),
           TextFormField(
             key: const ValueKey<String>('register_password_field'),
             controller: _regPasswordController,
@@ -517,7 +510,7 @@ class _AuthScreenState extends State<AuthScreen> {
               ),
             ),
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 9),
           TextFormField(
             key: const ValueKey<String>('register_confirm_field'),
             controller: _regConfirmController,
@@ -550,7 +543,7 @@ class _AuthScreenState extends State<AuthScreen> {
               ),
             ),
           ),
-          const SizedBox(height: 18),
+          const SizedBox(height: 14),
           FilledButton(
             key: const ValueKey<String>('register_submit_button'),
             onPressed: _isSubmitting ? null : _submitRegistration,
@@ -583,7 +576,7 @@ class _AuthScreenState extends State<AuthScreen> {
       suffixIcon: suffixIcon,
       filled: true,
       fillColor: AppColors.scaffoldBackground,
-      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
       enabledBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(AppRadii.md),
         borderSide: const BorderSide(color: AppColors.subtleDivider),
